@@ -1,6 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
+from app.schemas.host import WafModeRequest
 from app.schemas.logs import WafBatchIn, WafEntryIn
 from app.services import audit, ids
 
@@ -30,6 +31,12 @@ class WafEventTests(unittest.TestCase):
             WafBatchIn(mode="apagado", entries=[])
         with self.assertRaises(ValueError):
             WafBatchIn(entries=[entry()] * 1001)
+
+    def test_mode_request_only_known_modes(self):
+        self.assertEqual(WafModeRequest(mfa_code="123456", mode="bloqueo").mode, "bloqueo")
+        for bad in ("off", "On", "bloqueo ", "deteccion; rm"):
+            with self.assertRaises(ValueError):
+                WafModeRequest(mfa_code="123456", mode=bad)
 
     def test_prompt_and_audit_facts(self):
         d = ids._merge_waf_detail({}, [entry()], "deteccion")

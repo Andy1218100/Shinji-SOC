@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.schemas.common import UUIDStr
 
@@ -37,3 +37,8 @@ class HostDeleteRequest(BaseModel):
 class GrantLogAccessRequest(BaseModel):
     mfa_code: str
     path: str
+
+
+class WafModeRequest(BaseModel):
+    mfa_code: str
+    mode: str = Field(pattern="^(deteccion|bloqueo)$")

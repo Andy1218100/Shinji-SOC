@@ -23,6 +23,18 @@
   </div>
   <p class="login-error" id="grant-access-error"></p>
 </section>
+
+<section class="panel" id="waf-mode-panel" style="display:none; border: 1px solid var(--warn);">
+  <h2 style="color: var(--warn);" id="waf-mode-title">Cambiar el modo del WAF</h2>
+  <p id="waf-mode-text"></p>
+  <p>Para confirmar, ingresa el codigo de tu app de autenticacion:</p>
+  <div style="display:flex; gap: var(--space-2); align-items:center; flex-wrap: wrap;">
+    <input type="text" id="waf-mode-mfa" placeholder="Codigo de 6 digitos" style="width: 160px;" />
+    <button class="sm primary" id="confirm-waf-mode-btn" type="button">Confirmar</button>
+    <button class="sm ghost" id="cancel-waf-mode-btn" type="button">Cancelar</button>
+  </div>
+  <p class="login-error" id="waf-mode-error"></p>
+</section>
 {% endif %}
 
 <section class="panel">
@@ -375,6 +387,10 @@ async function loadSystemReport() {
     ${r.waf_mode ? tagGroup(
       `WAF (OWASP CRS) en modo ${r.waf_mode === "bloqueo" ? "bloqueo" : "solo deteccion"}: sitios protegidos`,
       r.waf_sites || [], "Instalado, sin sitios: shinji-soc-waf agregar NOMBRE PUERTO DESTINO") : ""}
+    ${r.waf_mode && isAdmin ? `<div style="margin: calc(-1 * var(--space-2)) 0 var(--space-4);">${
+      r.waf_mode === "bloqueo"
+        ? `<button class="sm ghost" data-waf-mode="deteccion" type="button">Volver a solo deteccion</button>`
+        : `<button class="sm ghost" data-waf-mode="bloqueo" type="button">Pasar a bloqueo</button>`}</div>` : ""}
     ${tagGroup("Logs de acceso web que vigila", r.log_paths || [], "No encontro logs de acceso web (nginx/Apache).")}
     ${(r.other_log_paths || []).length ? tagGroup(
       "Otros logs encontrados que no se leen (no son de acceso web)"
@@ -399,7 +415,7 @@ async function loadSystemReport() {
       : `<p style="color: var(--text-muted); font-size: var(--text-sm);">La IA todavia no genero el informe narrativo.</p>`}
   `;
 
-  if (isAdmin) wireGrantButtons();
+  if (isAdmin) { wireGrantButtons(); wireWafModeButtons(); }
 }
 loadSystemReport();
 
@@ -454,6 +470,92 @@ if (isAdmin) {
     toast('Encolado. El agente lo aplica en su proximo ciclo (hasta unos segundos) y reenvia el informe solo.', 'success');
     pendingGrantPath = null;
     setTimeout(loadSystemReport, 20000);
+  });
+}
+
+let pendingWafMode = null;
+
+const WAF_MODE_TEXT = {
+  bloqueo: 'El WAF va a cortar con un 403 las peticiones que superen el umbral de las reglas OWASP CRS. '
+    + 'Si una aplicacion tiene falsos positivos, va a dejar de funcionar en esa parte: revisa antes en '
+    + 'Seguridad que no haya eventos del WAF de uso normal.',
+  deteccion: 'El WAF va a dejar de bloquear: los ataques llegan a las aplicaciones y solo se registran '
+    + 'y se muestran en Seguridad. Usalo si el modo bloqueo corta algo legitimo.',
+};
+
+function wireWafModeButtons() {
+  document.querySelectorAll('[data-waf-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      pendingWafMode = btn.dataset.wafMode;
+      document.getElementById('waf-mode-title').textContent =
+        pendingWafMode === 'bloqueo' ? 'Pasar el WAF a modo bloqueo' : 'Volver el WAF a solo deteccion';
+      document.getElementById('waf-mode-text').textContent = WAF_MODE_TEXT[pendingWafMode];
+      document.getElementById('waf-mode-mfa').value = '';
+      document.getElementById('waf-mode-error').textContent = '';
+      document.getElementById('waf-mode-panel').style.display = 'block';
+      document.getElementById('waf-mode-panel').scrollIntoView({ behavior: 'smooth' });
+    });
+  });
+}
+
+// Espera el resultado del agente (lee comandos cada 10 s): avisa si lo
+// aplico o por que fallo, en vez de dejar al admin adivinando.
+async function waitForCommand(commandId) {
+  for (let i = 0; i < 30; i++) {
+    await new Promise((r) => setTimeout(r, 3000));
+    const res = await fetch(`/api/v1/hosts/{{ host.id }}/commands/${encodeURIComponent(commandId)}`);
+    if (!res.ok) continue;
+    const cmd = await res.json();
+    if (cmd.status === 'done' || cmd.status === 'failed') return cmd;
+  }
+  return null;
+}
+
+if (isAdmin) {
+  document.getElementById('cancel-waf-mode-btn').addEventListener('click', () => {
+    document.getElementById('waf-mode-panel').style.display = 'none';
+    pendingWafMode = null;
+  });
+
+  document.getElementById('confirm-waf-mode-btn').addEventListener('click', async () => {
+    const code = document.getElementById('waf-mode-mfa').value.trim();
+    const errorEl = document.getElementById('waf-mode-error');
+    errorEl.textContent = '';
+    if (!code) {
+      errorEl.textContent = 'Ingresa el codigo de tu app de autenticacion.';
+      return;
+    }
+    const mode = pendingWafMode;
+    const res = await fetch(`/api/v1/hosts/{{ host.id }}/waf-mode`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mfa_code: code, mode }),
+    });
+    if (res.status === 401) {
+      errorEl.textContent = 'Codigo MFA invalido.';
+      return;
+    }
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      errorEl.textContent = data.detail || 'No se pudo encolar el cambio.';
+      return;
+    }
+    const { command_id } = await res.json();
+    document.getElementById('waf-mode-panel').style.display = 'none';
+    pendingWafMode = null;
+    toast('Encolado. El agente lo aplica en unos segundos.', 'success');
+    const cmd = await waitForCommand(command_id);
+    if (!cmd) {
+      toast('El agente todavia no respondio. Revisa que este conectado.', 'error');
+    } else if (cmd.status === 'done') {
+      toast(mode === 'bloqueo' ? 'WAF en modo bloqueo.' : 'WAF en modo solo deteccion.', 'success');
+      setTimeout(loadSystemReport, 3000);
+    } else {
+      // Fijo en el panel (un toast dura segundos y el detalle suele ser largo).
+      pendingWafMode = mode;
+      errorEl.textContent = `El agente no pudo cambiar el modo: ${cmd.result || 'sin detalle'}`;
+      document.getElementById('waf-mode-panel').style.display = 'block';
+    }
   });
 }
 

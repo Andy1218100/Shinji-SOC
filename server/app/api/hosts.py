@@ -1,4 +1,5 @@
 import secrets
+import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import delete, select
@@ -13,7 +14,8 @@ from app.models.security import AuthAttempt, BlockedIP, Command, HostListener, I
 from app.models.system_report import SystemReport
 from app.models.user import User
 from app.models.vulnerability import InstalledPackage, VulnerabilityFinding
-from app.schemas.host import GrantLogAccessRequest, HostCreate, HostCreated, HostDeleteRequest, HostOut
+from app.schemas.host import (GrantLogAccessRequest, HostCreate, HostCreated, HostDeleteRequest, HostOut,
+                              WafModeRequest)
 from app.services import auth, geoip
 
 router = APIRouter(prefix="/api/v1/hosts", tags=["hosts"])
@@ -140,6 +142,52 @@ async def grant_log_access(
     await db.commit()
     await db.refresh(command)
     return {"status": "ok", "command_id": str(command.id)}
+
+
+@router.post("/{host_id}/waf-mode")
+async def set_waf_mode(
+    host_id: str,
+    payload: WafModeRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    """Encola el cambio de modo del WAF (agent/waf.sh) en el agente. Pide
+    MFA: pasar a bloqueo puede cortar una aplicacion si hay falsos
+    positivos, y volver a deteccion deja pasar los ataques. Solo si el
+    ultimo informe del host dice que tiene el WAF instalado."""
+    host = (await db.execute(select(Host).where(Host.id == host_id))).scalar_one_or_none()
+    if host is None:
+        raise HTTPException(status_code=404, detail="Host no encontrado")
+
+    if not auth.verify_totp(admin.mfa_secret, payload.mfa_code):
+        raise HTTPException(status_code=401, detail="Codigo MFA invalido")
+
+    report = (
+        await db.execute(select(SystemReport).where(SystemReport.host_id == host.id))
+    ).scalar_one_or_none()
+    if not (report and (report.raw or {}).get("waf_mode")):
+        raise HTTPException(status_code=400, detail="El ultimo informe de este host no muestra el WAF instalado")
+
+    command = Command(host_id=host.id, action="waf_mode", payload={"mode": payload.mode})
+    db.add(command)
+    await db.commit()
+    await db.refresh(command)
+    return {"status": "ok", "command_id": str(command.id)}
+
+
+@router.get("/{host_id}/commands/{command_id}", dependencies=[Depends(require_admin)])
+async def get_command(host_id: str, command_id: str, db: AsyncSession = Depends(get_db)):
+    """Estado de un comando encolado desde el panel (para avisar si el
+    agente lo aplico o fallo)."""
+    try:
+        cid = uuid.UUID(command_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Comando no encontrado")
+    command = (await db.execute(select(Command).where(Command.id == cid))).scalar_one_or_none()
+    if command is None or str(command.host_id) != host_id:
+        raise HTTPException(status_code=404, detail="Comando no encontrado")
+    return {"id": str(command.id), "action": command.action, "status": command.status,
+            "result": (command.result or "")[:500]}
 
 
 @router.get("/{host_id}/system-report", dependencies=[Depends(get_current_user)])

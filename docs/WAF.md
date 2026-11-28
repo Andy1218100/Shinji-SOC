@@ -65,11 +65,14 @@ sudo shinji-soc-waf estado
 
 ## Pasar a modo bloqueo
 
-Deja el WAF unos días en solo detección y revisa los eventos. Si solo aparecen ataques reales y no peticiones normales de tus aplicaciones:
+Deja el WAF unos días en solo detección y revisa los eventos. Si solo aparecen ataques reales y no peticiones normales de tus aplicaciones, cámbialo de una de estas dos formas:
 
-```bash
-sudo shinji-soc-waf modo bloqueo
-```
+- **Desde el panel** (rol admin): **Monitoreo** > el servidor > en el informe, bajo "WAF (OWASP CRS)", botón **Pasar a bloqueo**. Pide tu código MFA; el agente lo aplica en unos segundos y el panel avisa si lo logró o por qué no.
+- **En el servidor:**
+
+  ```bash
+  sudo shinji-soc-waf modo bloqueo
+  ```
 
 Comprueba que el ataque recibe `403`, que la portada sigue respondiendo `200` y que el `403` lo da tu WAF (`nginx`) y no Cloudflare:
 
@@ -85,10 +88,15 @@ Después usa la aplicación un rato en el navegador (iniciar sesión, las pantal
 
 Si con el modo bloqueo algo de la aplicación deja de funcionar (por ejemplo, después de que la aplicación se actualice), vuelve a solo detección:
 
-```bash
-sudo shinji-soc-waf modo deteccion
-sudo shinji-soc-waf estado      # tiene que decir "Modo: deteccion"
-```
+- **Desde el panel**, sin SSH (sirve desde el teléfono): **Monitoreo** > el servidor > botón **Volver a solo detección**, con tu código MFA.
+- **En el servidor:**
+
+  ```bash
+  sudo shinji-soc-waf modo deteccion
+  sudo shinji-soc-waf estado      # tiene que decir "Modo: deteccion"
+  ```
+
+Si el panel responde que el agente no tiene permiso, el agente es anterior a esta función: reinstálalo (ver [AGENTE.md](AGENTE.md#reinstalar-actualizar-o-cambiar-la-dirección-del-panel)) o usa el comando en el servidor.
 
 El cambio es inmediato: recarga nginx sin cortar las conexiones abiertas. El WAF sigue registrando y mandando los ataques al panel, pero ya no los corta. Mira en **Seguridad** qué reglas saltaron con tu IP, exclúyelas (sección siguiente) y vuelve a `sudo shinji-soc-waf modo bloqueo`.
 

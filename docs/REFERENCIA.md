@@ -98,7 +98,7 @@ Para que el log traiga la IP real:
 
 Cada detección genera un evento con una explicación de la IA y una acción sugerida: bloquear la IP o terminar el proceso. **Nada se bloquea solo:** un admin aprueba cada acción en **Seguridad**. Al aprobar, el servidor deja un comando en cola; el agente lo recoge en su siguiente consulta (cada 10 s) y lo ejecuta.
 
-El bloqueo usa fail2ban con un jail propio (`shinjisoc`) que no detecta nada por su cuenta: solo recibe los bloqueos aprobados en el panel. El agente corre como un usuario sin privilegios; su `sudoers` solo le permite `fail2ban-client set * banip/unbanip *`, terminar procesos con `kill_process.sh`, dar lectura a logs con `grant_log_access.sh` y leer las conexiones con `ss -tunapH`.
+El bloqueo usa fail2ban con un jail propio (`shinjisoc`) que no detecta nada por su cuenta: solo recibe los bloqueos aprobados en el panel. El agente corre como un usuario sin privilegios; su `sudoers` solo le permite `fail2ban-client set * banip/unbanip *`, terminar procesos con `kill_process.sh`, dar lectura a logs con `grant_log_access.sh`, leer las conexiones con `ss -tunapH` y cambiar el modo del WAF (`shinji-soc-waf modo deteccion|bloqueo`, desde la página del host con MFA).
 
 ## Descubrimiento automático del agente
 

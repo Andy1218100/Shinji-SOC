@@ -98,8 +98,9 @@ En el panel:
 | Permisos acotados con `sudo` | `/etc/sudoers.d/shinji-soc-agent` |
 | Jail de fail2ban para los bloqueos aprobados en el panel | `/etc/fail2ban/jail.d/shinjisoc.conf` |
 | Comando para desinstalarlo | `/usr/local/sbin/shinji-soc-uninstall` |
+| Comando del WAF opcional | `/usr/local/sbin/shinji-soc-waf` |
 
-El agente no corre como root. Con `sudo` solo puede hacer cinco cosas: bloquear y desbloquear IPs en su jail de fail2ban, terminar un proceso, dar permiso de lectura a un log y listar las conexiones con `ss -tunapH` (ese comando exacto, que solo lee). Terminar un proceso y dar lectura pasan por scripts propios que validan lo que reciben: `kill_process.sh` solo termina el proceso si su línea de comando sigue siendo la del evento (para no matar un PID reutilizado) y `grant_log_access.sh` solo acepta rutas bajo `/var/log`, `/opt`, `/srv` y `/home`.
+El agente no corre como root. Con `sudo` solo puede hacer seis cosas: bloquear y desbloquear IPs en su jail de fail2ban, terminar un proceso, dar permiso de lectura a un log, listar las conexiones con `ss -tunapH` (ese comando exacto, que solo lee) y cambiar el modo del WAF (solo `shinji-soc-waf modo deteccion` y `shinji-soc-waf modo bloqueo`, letra por letra). Terminar un proceso y dar lectura pasan por scripts propios que validan lo que reciben: `kill_process.sh` solo termina el proceso si su línea de comando sigue siendo la del evento (para no matar un PID reutilizado) y `grant_log_access.sh` solo acepta rutas bajo `/var/log`, `/opt`, `/srv` y `/home`.
 
 ### Qué datos manda al panel
 

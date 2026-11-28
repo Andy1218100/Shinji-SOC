@@ -70,6 +70,8 @@ sudo shinji-soc-waf modo bloqueo                              # start blocking
 sudo shinji-soc-waf modo deteccion                            # back to detection only
 ```
 
+Admins can also switch the mode from the host page in the panel (asks for the MFA code).
+
 Step by step, tests and false positives: [README.md](README.md#waf-paso-a-paso) and the [WAF guide](docs/WAF.md) (Spanish).
 
 To publish it on your domain over HTTPS, create a tunnel in Cloudflare and put its token in `.env` (`COMPOSE_PROFILES=cloudflare` and `CLOUDFLARE_TUNNEL_TOKEN`). To update automatically every hour from GitHub: `sudo bash scripts/install_auto_update.sh`. The full step-by-step guide (agents, backups, troubleshooting) is in the [installation manual](docs/INSTALACION.md), in Spanish.

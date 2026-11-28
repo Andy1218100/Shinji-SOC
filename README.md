@@ -101,7 +101,7 @@ En modo detección responden lo de siempre (por ejemplo `200`). En **Seguridad**
 
 **6. Esperar unos días en detección.** Usa la aplicación como siempre. Si aparecen eventos del WAF con tu IP mientras la usabas normalmente, son falsos positivos: anota los números de regla del evento y exclúyelos (paso 9).
 
-**7. Activar el modo bloqueo.**
+**7. Activar el modo bloqueo.** Desde el panel: **Monitoreo** > el servidor > botón **Pasar a bloqueo** (pide tu código MFA). O en el servidor:
 
 ```bash
 sudo shinji-soc-waf modo bloqueo
@@ -115,7 +115,7 @@ curl -s -o /dev/null -w "%{http_code}\n" "https://app.tudominio.com/"
 curl -s "https://app.tudominio.com/?id=1%27%20UNION%20SELECT%20password%20FROM%20users--" | grep -io "nginx\|cloudflare" | head -1
 ```
 
-**8. Quitar el modo bloqueo.** Si la aplicación deja de funcionar bien, vuelve a solo detección. Es inmediato y no corta las conexiones abiertas:
+**8. Quitar el modo bloqueo.** Si la aplicación deja de funcionar bien, vuelve a solo detección. Es inmediato y no corta las conexiones abiertas. Desde el panel, sin SSH: **Monitoreo** > el servidor > botón **Volver a solo detección** (pide tu código MFA). O en el servidor:
 
 ```bash
 sudo shinji-soc-waf modo deteccion
