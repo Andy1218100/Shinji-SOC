@@ -5,6 +5,7 @@ sudoers/shinji-soc-agent. El agente en si corre sin privilegios; solo
 esas acciones puntuales usan sudo.
 """
 
+import asyncio
 import logging
 import os
 import subprocess
@@ -97,7 +98,7 @@ async def poll_and_execute(client: httpx.AsyncClient, base_url: str, headers: di
         # Releer el sistema ahora, no esperar al proximo ciclo diario de
         # discovery: el admin acaba de cambiar algo para verlo reflejado.
         try:
-            report = discovery.full_report()
+            report = await asyncio.to_thread(discovery.full_report)
             resp = await client.post(f"{base_url}/api/v1/system-report/ingest", json=report, headers=headers)
             resp.raise_for_status()
             logger.info("Informe de sistema reenviado tras un comando del panel")

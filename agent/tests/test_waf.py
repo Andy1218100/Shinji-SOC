@@ -102,6 +102,21 @@ class ModeTests(unittest.TestCase):
             with mock.patch.object(waf_watch, "MODE_FILE", os.path.join(d, "no-existe")):
                 self.assertIsNone(waf_watch.mode())
 
+    def test_state_changes_with_mode_and_sites(self):
+        with tempfile.TemporaryDirectory() as d:
+            mode_file = os.path.join(d, "modo.conf")
+            site = "amp: 127.0.0.1:8081 -> http://127.0.0.1:8080"
+            with mock.patch.object(waf_watch, "MODE_FILE", mode_file), \
+                    mock.patch.object(waf_watch, "sites", return_value=[site]):
+                self.assertEqual(waf_watch.state(), (None, ()))           # sin WAF: sin sitios
+                with open(mode_file, "w") as fh:
+                    fh.write("SecRuleEngine DetectionOnly\n")
+                before = waf_watch.state()
+                self.assertEqual(before, ("deteccion", (site,)))
+                with open(mode_file, "w") as fh:
+                    fh.write("SecRuleEngine On\n")
+                self.assertNotEqual(waf_watch.state(), before)
+
 
 if __name__ == "__main__":
     unittest.main()

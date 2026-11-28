@@ -63,6 +63,8 @@ En el servidor:
 sudo shinji-soc-waf estado
 ```
 
+Lo que cambies por consola (instalar, agregar o quitar sitios, cambiar el modo, desinstalar) aparece en la página del servidor en el panel en menos de un minuto: el agente lo nota solo y reenvía el informe.
+
 ## Pasar a modo bloqueo
 
 Deja el WAF unos días en solo detección y revisa los eventos. Si solo aparecen ataques reales y no peticiones normales de tus aplicaciones, cámbialo de una de estas dos formas:

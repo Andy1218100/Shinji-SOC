@@ -64,6 +64,13 @@ def sites() -> list[str]:
     return result
 
 
+def state() -> tuple[str | None, tuple[str, ...]]:
+    """Modo y sitios del WAF, para notar cuando cambian (instalado, sitio
+    agregado o quitado, modo cambiado por consola, desinstalado)."""
+    current = mode()
+    return current, tuple(sites()) if current else ()
+
+
 def _parse_time(text: str) -> str | None:
     """'Thu Nov 26 13:17:07 2026' esta en la hora local del host, sin zona:
     se le agrega la zona del sistema, que es la del propio host."""

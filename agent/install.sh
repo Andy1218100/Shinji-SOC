@@ -70,6 +70,7 @@ sudoers/shinji-soc-agent. El agente en si corre sin privilegios; solo
 esas acciones puntuales usan sudo.
 """
 
+import asyncio
 import logging
 import os
 import subprocess
@@ -162,7 +163,7 @@ async def poll_and_execute(client: httpx.AsyncClient, base_url: str, headers: di
         # Releer el sistema ahora, no esperar al proximo ciclo diario de
         # discovery: el admin acaba de cambiar algo para verlo reflejado.
         try:
-            report = discovery.full_report()
+            report = await asyncio.to_thread(discovery.full_report)
             resp = await client.post(f"{base_url}/api/v1/system-report/ingest", json=report, headers=headers)
             resp.raise_for_status()
             logger.info("Informe de sistema reenviado tras un comando del panel")
@@ -1327,27 +1328,35 @@ async def process_loop(client: httpx.AsyncClient, base_url: str, headers: dict, 
         await asyncio.sleep(interval)
 
 
-async def send_system_report(client: httpx.AsyncClient, base_url: str, headers: dict) -> dict:
-    report = discovery.full_report()
+async def send_system_report(client: httpx.AsyncClient, base_url: str, headers: dict) -> tuple[dict, bool]:
+    # En un hilo: buscar logs puede tardar varios segundos en un /home grande
+    # y no tiene que frenar el envio de metricas ni de logs.
+    report = await asyncio.to_thread(discovery.full_report)
     try:
         resp = await client.post(f"{base_url}/api/v1/system-report/ingest", json=report, headers=headers)
         resp.raise_for_status()
         logger.info("Informe de sistema enviado")
+        return report, True
     except Exception:
         logger.exception("Fallo enviando el informe de sistema")
-    return report
+        return report, False
+
+
+def apply_log_paths(report: dict, watch: dict, manual_log_paths: bool) -> None:
+    if manual_log_paths:
+        return
+    new_paths = report.get("log_paths", [])
+    if new_paths != watch["log_paths"]:
+        logger.info("Logs de acceso a vigilar actualizados: %s", new_paths)
+        watch["log_paths"] = new_paths
 
 
 async def discovery_loop(client: httpx.AsyncClient, base_url: str, headers: dict, interval: int,
                          watch: dict, manual_log_paths: bool) -> None:
     while True:
         await asyncio.sleep(interval)
-        report = await send_system_report(client, base_url, headers)
-        if not manual_log_paths:
-            new_paths = report.get("log_paths", [])
-            if new_paths != watch["log_paths"]:
-                logger.info("Logs de acceso a vigilar actualizados: %s", new_paths)
-                watch["log_paths"] = new_paths
+        report, _ = await send_system_report(client, base_url, headers)
+        apply_log_paths(report, watch, manual_log_paths)
 
 
 # Si el envio falla (servidor reiniciandose, red), reintentar pronto: con
@@ -1386,11 +1395,38 @@ async def connections_loop(client: httpx.AsyncClient, base_url: str, headers: di
         await asyncio.sleep(interval)
 
 
-async def waf_loop(client: httpx.AsyncClient, base_url: str, headers: dict) -> None:
+# Si el informe no se pudo mandar tras un cambio del WAF, reintentar con
+# esta pausa (cada intento vuelve a buscar logs).
+WAF_REPORT_RETRY_SECONDS = 60
+
+
+async def waf_loop(client: httpx.AsyncClient, base_url: str, headers: dict, watch: dict,
+                   manual_log_paths: bool, initial_report: dict) -> None:
     """Lo que detecta el WAF opcional (agent/waf.sh). Si no esta instalado,
-    revisa cada minuto por si se instala despues."""
+    revisa cada minuto por si se instala despues.
+
+    Ademas, si el WAF cambia por consola (instalado, sitio agregado o quitado,
+    modo cambiado, desinstalado), reenvia el informe del sistema: sin eso el
+    panel lo mostraba recien al dia siguiente. Un sitio nuevo trae su log de
+    acceso, que asi se empieza a vigilar enseguida."""
     announced = False
+    last_state = (initial_report.get("waf_mode"), tuple(initial_report.get("waf_sites") or []))
+    retry_at = 0.0
+    loop = asyncio.get_running_loop()
     while True:
+        try:
+            current = await asyncio.to_thread(waf_watch.state)
+            if current != last_state and loop.time() >= retry_at:
+                logger.info("El WAF cambio (modo: %s, %s sitios): reenviando el informe",
+                            current[0] or "no instalado", len(current[1]))
+                report, sent = await send_system_report(client, base_url, headers)
+                apply_log_paths(report, watch, manual_log_paths)
+                if sent:
+                    last_state = (report.get("waf_mode"), tuple(report.get("waf_sites") or []))
+                else:
+                    retry_at = loop.time() + WAF_REPORT_RETRY_SECONDS
+        except Exception:
+            logger.exception("Fallo revisando el estado del WAF")
         try:
             if waf_watch.available():
                 if not announced:
@@ -1440,7 +1476,7 @@ async def main() -> None:
         # Lo primero que hace el agente, antes de arrancar a monitorear:
         # describir el sistema. El resto de los loops usa ese resultado
         # para personalizarse a este host en particular.
-        report = await send_system_report(client, base_url, headers)
+        report, _ = await send_system_report(client, base_url, headers)
 
         log_paths = cfg["log_paths"] or report.get("log_paths", [])
         if not cfg["log_paths"]:
@@ -1465,7 +1501,7 @@ async def main() -> None:
             inventory_loop(client, base_url, headers, cfg["inventory_interval_seconds"]),
             discovery_loop(client, base_url, headers, cfg["discovery_interval_seconds"], watch, bool(cfg["log_paths"])),
             commands_loop(client, base_url, headers, cfg["command_poll_interval_seconds"], cfg["fail2ban_jail"]),
-            waf_loop(client, base_url, headers),
+            waf_loop(client, base_url, headers, watch, bool(cfg["log_paths"]), report),
             *([connections_loop(client, base_url, headers, int(conn_cfg.get("interval_seconds", 60)))]
               if conn_cfg.get("enabled", True) else []),
         )
@@ -1723,6 +1759,13 @@ def sites() -> list[str]:
         target = first.split(marker, 1)[1].strip() if marker in first else ""
         result.append(f"{name[:-5]}: {target}"[:200])
     return result
+
+
+def state() -> tuple[str | None, tuple[str, ...]]:
+    """Modo y sitios del WAF, para notar cuando cambian (instalado, sitio
+    agregado o quitado, modo cambiado por consola, desinstalado)."""
+    current = mode()
+    return current, tuple(sites()) if current else ()
 
 
 def _parse_time(text: str) -> str | None:
