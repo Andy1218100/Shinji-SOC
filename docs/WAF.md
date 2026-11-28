@@ -71,7 +71,28 @@ Deja el WAF unos días en solo detección y revisa los eventos. Si solo aparecen
 sudo shinji-soc-waf modo bloqueo
 ```
 
-Para volver atrás: `sudo shinji-soc-waf modo deteccion`. El cambio es inmediato (recarga nginx sin cortar conexiones).
+Comprueba que el ataque recibe `403`, que la portada sigue respondiendo `200` y que el `403` lo da tu WAF (`nginx`) y no Cloudflare:
+
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" "https://app.tudominio.com/?id=1%27%20UNION%20SELECT%20password%20FROM%20users--"
+curl -s -o /dev/null -w "%{http_code}\n" "https://app.tudominio.com/"
+curl -s "https://app.tudominio.com/?id=1%27%20UNION%20SELECT%20password%20FROM%20users--" | grep -io "nginx\|cloudflare" | head -1
+```
+
+Después usa la aplicación un rato en el navegador (iniciar sesión, las pantallas que más usas, subir un archivo). En el evento del panel, el contador muestra cuántas peticiones se bloquearon.
+
+## Quitar el modo bloqueo
+
+Si con el modo bloqueo algo de la aplicación deja de funcionar (por ejemplo, después de que la aplicación se actualice), vuelve a solo detección:
+
+```bash
+sudo shinji-soc-waf modo deteccion
+sudo shinji-soc-waf estado      # tiene que decir "Modo: deteccion"
+```
+
+El cambio es inmediato: recarga nginx sin cortar las conexiones abiertas. El WAF sigue registrando y mandando los ataques al panel, pero ya no los corta. Mira en **Seguridad** qué reglas saltaron con tu IP, exclúyelas (sección siguiente) y vuelve a `sudo shinji-soc-waf modo bloqueo`.
+
+Para que las visitas no pasen por el WAF en absoluto, en Cloudflare vuelve a poner la **Service URL** original de la aplicación; el WAF queda instalado sin recibir tráfico.
 
 ## Falsos positivos
 
@@ -86,6 +107,44 @@ SecRuleUpdateTargetById 942100 "!ARGS:mensaje"
 ```
 
 Y recarga con `sudo shinji-soc-waf modo deteccion` (o `bloqueo`, el que estés usando).
+
+## Pruebas con herramientas de ataque (por ejemplo, Kali)
+
+Para probar con sqlmap, nikto o ffuf, no ataques la aplicación real por internet: las peticiones le llegan a la aplicación y Cloudflare puede empezar a desafiar o bloquear tu IP. Usa un sitio de prueba con una página vacía detrás y llega a él por un túnel SSH.
+
+**1. En el servidor, el sitio de prueba:**
+
+```bash
+mkdir -p /tmp/wafprueba && echo hola > /tmp/wafprueba/index.html
+cd /tmp/wafprueba && nohup python3 -m http.server 8099 --bind 127.0.0.1 >/dev/null 2>&1 &
+sudo shinji-soc-waf agregar prueba 8090 http://127.0.0.1:8099
+```
+
+**2. En Kali, el túnel** (deja esa terminal abierta):
+
+```bash
+ssh -N -L 8090:127.0.0.1:8090 usuario@IP_DEL_SERVIDOR
+```
+
+**3. En otra terminal de Kali, los ataques.** Por el túnel las peticiones llegan desde `127.0.0.1`, así que la cabecera `CF-Connecting-IP` decide qué IP ves en el panel: usa una distinta por herramienta.
+
+```bash
+sqlmap -u "http://127.0.0.1:8090/?id=1" --batch --level 1 --headers="CF-Connecting-IP: 198.51.100.10"
+nikto -h http://127.0.0.1:8090
+ffuf -u http://127.0.0.1:8090/FUZZ -w /usr/share/wordlists/dirb/common.txt -H "CF-Connecting-IP: 198.51.100.11"
+curl -s -o /dev/null -w "%{http_code}\n" -H "CF-Connecting-IP: 198.51.100.12" "http://127.0.0.1:8090/?f=../../../../etc/passwd"
+```
+
+En modo detección las respuestas son las de la página vacía (`200` o `404`), y en **Seguridad** aparecen eventos del WAF de cada IP. ffuf también puede generar eventos de escaneo de rutas o flood, porque el detector lee el log de acceso del WAF. nikto no deja poner la cabecera fácilmente: sus eventos salen con `127.0.0.1`, que el panel no ofrece bloquear. Las IP `198.51.100.x` son de documentación: descarta esos eventos.
+
+Con `sudo shinji-soc-waf modo bloqueo`, los mismos ataques tienen que recibir `403`.
+
+**4. Limpiar:**
+
+```bash
+sudo shinji-soc-waf quitar prueba
+pkill -f "http.server 8099"
+```
 
 ## Qué manda el agente
 

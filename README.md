@@ -59,6 +59,78 @@ sudo shinji-soc-uninstall             # pide escribir QUITAR
 
 Después borra el servidor del panel (**Monitoreo** > el servidor > **Eliminar**). Todo el detalle está en la [guía del agente](docs/AGENTE.md).
 
+### WAF: paso a paso
+
+El WAF es opcional y se instala en el servidor donde corre la aplicación web (y `cloudflared`). Los comandos `shinji-soc-waf` van en ese servidor, como root; los `curl` de prueba de los pasos 5 y 7, en cualquier equipo. Todo el detalle está en la [guía del WAF](docs/WAF.md).
+
+**0. Antes: panel y agente al día.** En el servidor del panel, `sudo bash scripts/update.sh` (o espera la actualización automática). En el servidor de la aplicación, reinstala el agente: descarga el `install.sh` nuevo (ver arriba) y corre
+
+```bash
+sudo bash -c '. /opt/shinji-soc-agent/.env && bash /tmp/install.sh "$SHINJI_SOC_SERVER_URL" "$SHINJI_SOC_API_KEY" "${SHINJI_SOC_CA_FILE:-}"'
+```
+
+Deja instalado el comando `shinji-soc-waf`.
+
+**1. Instalar el WAF.** Queda en modo solo detección: registra los ataques sin bloquearlos.
+
+```bash
+sudo shinji-soc-waf instalar
+```
+
+**2. Ver dónde está la aplicación hoy.** En Cloudflare, abre tu túnel, pestaña **Routes**, la *Published application* de la aplicación: su **Service URL** (por ejemplo `http://localhost:8080`) es el destino del paso siguiente.
+
+**3. Poner el WAF delante de la aplicación.** Elige un nombre y un puerto libre para el WAF (aquí `amp` y `8081`) y prueba que responda igual que la aplicación:
+
+```bash
+sudo shinji-soc-waf agregar amp 8081 http://127.0.0.1:8080
+curl -s -o /dev/null -w "%{http_code}\n" -H "Host: app.tudominio.com" http://127.0.0.1:8081/
+```
+
+**4. Pasar las visitas por el WAF.** En Cloudflare, cambia la **Service URL** de esa aplicación a `http://127.0.0.1:8081` y comprueba en el navegador que la aplicación funciona igual.
+
+**5. Probar la detección.** Desde cualquier equipo:
+
+```bash
+U=https://app.tudominio.com
+curl -s -o /dev/null -w "%{http_code}\n" "$U/?id=1%27%20UNION%20SELECT%20password%20FROM%20users--"
+curl -s -o /dev/null -w "%{http_code}\n" "$U/?f=../../../../etc/passwd"
+curl -s -o /dev/null -w "%{http_code}\n" "$U/?q=%3Cscript%3Ealert(1)%3C/script%3E"
+```
+
+En modo detección responden lo de siempre (por ejemplo `200`). En **Seguridad** aparece un evento "Ataque web (WAF)" con la IP pública de ese equipo. Descártalo: es tu propia IP.
+
+**6. Esperar unos días en detección.** Usa la aplicación como siempre. Si aparecen eventos del WAF con tu IP mientras la usabas normalmente, son falsos positivos: anota los números de regla del evento y exclúyelos (paso 9).
+
+**7. Activar el modo bloqueo.**
+
+```bash
+sudo shinji-soc-waf modo bloqueo
+```
+
+Comprueba que el ataque recibe `403` y la portada sigue en `200`, y que el `403` lo da tu WAF (`nginx`) y no Cloudflare:
+
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" "https://app.tudominio.com/?id=1%27%20UNION%20SELECT%20password%20FROM%20users--"
+curl -s -o /dev/null -w "%{http_code}\n" "https://app.tudominio.com/"
+curl -s "https://app.tudominio.com/?id=1%27%20UNION%20SELECT%20password%20FROM%20users--" | grep -io "nginx\|cloudflare" | head -1
+```
+
+**8. Quitar el modo bloqueo.** Si la aplicación deja de funcionar bien, vuelve a solo detección. Es inmediato y no corta las conexiones abiertas:
+
+```bash
+sudo shinji-soc-waf modo deteccion
+sudo shinji-soc-waf estado      # confirma "Modo: deteccion"
+```
+
+**9. Corregir un falso positivo.** Agrega la regla a `/etc/shinji-soc-waf/exclusiones.conf` (por ejemplo `SecRuleRemoveById 942100`) y recarga con el modo que estés usando (`sudo shinji-soc-waf modo bloqueo` o `modo deteccion`).
+
+**10. Quitar el WAF.** Primero, en Cloudflare, vuelve a poner la **Service URL** original de la aplicación. Después:
+
+```bash
+sudo shinji-soc-waf quitar amp       # solo ese sitio
+sudo shinji-soc-waf desinstalar      # todo el WAF (deja nginx y los paquetes)
+```
+
 ## Documentación
 
 | Documento | Para qué |
