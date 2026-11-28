@@ -147,6 +147,12 @@ for entry in "${INSTALLS[@]}"; do
   echo "== $label"
 
   echo "1/6 Servicio"
+  # Actualizacion automatica (temporizador, comando, configuracion y estado).
+  if [ -f "/etc/systemd/system/$service-update.timer" ]; then
+    have systemctl && run systemctl disable --now "$service-update.timer"
+    run rm -f "/etc/systemd/system/$service-update.timer" "/etc/systemd/system/$service-update.service"       "/usr/local/sbin/$service-update" "/etc/default/$service-update"
+    run rm -rf "/var/lib/$service-update"
+  fi
   if [ -f "/etc/systemd/system/$service.service" ]; then
     have systemctl && run systemctl disable --now "$service"
     run rm -f "/etc/systemd/system/$service.service"
@@ -200,6 +206,8 @@ for entry in "${INSTALLS[@]}"; do
   else
     echo "  (no estan)"
   fi
+  # Hasta donde leyo cada log (/var/lib/shinji-soc-agent).
+  [ -d "/var/lib/$service" ] && run rm -rf "/var/lib/$service"
 done
 
 # Reiniciar fail2ban saca los jails borrados y sus bloqueos; el resto de

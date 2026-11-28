@@ -115,5 +115,25 @@ class ClassifyTests(unittest.TestCase):
         self.assertFalse(discovery._looks_like_web_log("/var/log/syslog"))
 
 
+@unittest.skipIf(discovery is None, "discovery usa pwd (solo Linux)")
+class AgentVersionTests(unittest.TestCase):
+    def test_reads_version_and_status(self):
+        import json as _json
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "installed.sha256"), "w") as fh:
+                fh.write("ab" * 32 + "\n")
+            with open(os.path.join(d, "status.json"), "w") as fh:
+                _json.dump({"auto": True, "last_check": "2026-11-28T22:00:00+00:00", "result": "ok",
+                            "message": "al dia con el panel"}, fh)
+            with mock.patch.object(discovery, "UPDATE_STATE_DIR", d):
+                info = discovery.detect_agent_version()
+        self.assertEqual(info["agent_version"], "abababababab")
+        self.assertEqual(info["agent_update"]["result"], "ok")
+
+    def test_old_install_reports_nothing(self):
+        with mock.patch.object(discovery, "UPDATE_STATE_DIR", "/no/existe"):
+            self.assertEqual(discovery.detect_agent_version(), {})
+
+
 if __name__ == "__main__":
     unittest.main()

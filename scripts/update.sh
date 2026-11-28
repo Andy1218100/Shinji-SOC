@@ -19,8 +19,9 @@
 #      actualizar.dump), avanza, reconstruye los contenedores y comprueba
 #      que el panel responda. Si no responde, vuelve a la version anterior
 #      (el codigo; la base queda como esta y el respaldo sirve si hace falta).
-#   5. Si cambio el agente, lo avisa: los agentes se reinstalan a mano
-#      (docs/AGENTE.md).
+#   5. Si cambio el agente, lo avisa: los agentes con actualizacion
+#      automatica se ponen en esta version solos (en la hora siguiente); los
+#      instalados antes se reinstalan una vez a mano (docs/AGENTE.md).
 set -uo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -134,7 +135,7 @@ if deploy; then
   rm -f "$FAILED_FILE"
   log "Actualizado a ${latest:0:7}; el panel responde."
   if [ -n "$agent_changed" ]; then
-    log "AVISO: cambio el agente. Reinstalalo en cada servidor vigilado (docs/AGENTE.md, \"Reinstalar\")."
+    log "AVISO: cambio el agente. Los agentes con actualizacion automatica se actualizan solos en la proxima hora; los instalados antes reinstalalos una vez (docs/AGENTE.md)."
   fi
   exit 0
 fi

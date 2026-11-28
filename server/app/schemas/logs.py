@@ -110,6 +110,10 @@ class SystemReportIn(BaseModel):
     # WAF opcional (agent/waf.sh), si esta instalado en el host.
     waf_mode: str | None = None
     waf_sites: list[str] = []
+    # Version del agente (hash del instalador) y ultima revision de la
+    # actualizacion automatica (agent/update_agent.sh).
+    agent_version: str | None = Field(default=None, max_length=12)
+    agent_update: dict | None = None
     # Encontrados por el escaneo de logs pero que el agente no puede leer
     # (unreadable_log_paths) o ni siquiera listar (denied_log_dirs, tipico
     # de apps que guardan todo bajo un directorio con permisos cerrados,

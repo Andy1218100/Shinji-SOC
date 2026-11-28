@@ -192,19 +192,29 @@ async def waf_loop(client: httpx.AsyncClient, base_url: str, headers: dict, watc
     panel lo mostraba recien al dia siguiente. Un sitio nuevo trae su log de
     acceso, que asi se empieza a vigilar enseguida."""
     announced = False
-    last_state = (initial_report.get("waf_mode"), tuple(initial_report.get("waf_sites") or []))
+
+    def local_state(report: dict | None = None):
+        # Modo y sitios del WAF, y el resultado de la ultima revision de la
+        # actualizacion automatica (para que un fallo se vea en el panel).
+        if report is not None:
+            return ((report.get("waf_mode"), tuple(report.get("waf_sites") or [])),
+                    (report.get("agent_update") or {}).get("result"))
+        return waf_watch.state(), (discovery.detect_agent_version().get("agent_update") or {}).get("result")
+
+    last_state = local_state(initial_report)
     retry_at = 0.0
     loop = asyncio.get_running_loop()
     while True:
         try:
-            current = await asyncio.to_thread(waf_watch.state)
+            current = await asyncio.to_thread(local_state)
             if current != last_state and loop.time() >= retry_at:
-                logger.info("El WAF cambio (modo: %s, %s sitios): reenviando el informe",
-                            current[0] or "no instalado", len(current[1]))
+                (mode, sites), update_result = current
+                logger.info("Cambio el WAF (modo: %s, %s sitios) o la actualizacion (%s): reenviando el informe",
+                            mode or "no instalado", len(sites), update_result or "-")
                 report, sent = await send_system_report(client, base_url, headers)
                 apply_log_paths(report, watch, manual_log_paths)
                 if sent:
-                    last_state = (report.get("waf_mode"), tuple(report.get("waf_sites") or []))
+                    last_state = local_state(report)
                 else:
                     retry_at = loop.time() + WAF_REPORT_RETRY_SECONDS
         except Exception:

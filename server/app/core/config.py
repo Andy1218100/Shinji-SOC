@@ -66,6 +66,9 @@ class Settings(BaseSettings):
     # Proxies y tuneles cuya IP no es la del visitante (ademas de Cloudflare,
     # que se reconoce solo): IPs o rangos separados por coma.
     trusted_proxies: str = "127.0.0.0/8, ::1"
+    # agent/install.sh del repositorio, montado en el contenedor: su hash es
+    # la version del agente que corresponde a este panel.
+    agent_installer_path: str = "/agent-dist/install.sh"
     # Marcar IPs de redes maliciosas conocidas (Spamhaus DROP, descarga diaria).
     threat_intel_enabled: bool = True
 

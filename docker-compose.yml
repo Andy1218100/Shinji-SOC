@@ -70,6 +70,9 @@ services:
       # Base GeoIP: la descarga Configuracion > Mapa de ataques o
       # scripts/update_geoip_db.sh, y sobrevive a reconstruir la imagen.
       - ./server/data:/app/data
+      # El instalador del agente de esta version: los agentes se actualizan
+      # solo hasta la version que tenga el panel (agent/update_agent.sh).
+      - ./agent:/agent-dist:ro
       # Lectura del estado de los respaldos y pedido de "Respaldar ahora".
       - ./backups:/backups
 

@@ -92,13 +92,15 @@ En el panel:
 
 | Qué | Dónde |
 |---|---|
-| Código del agente, su configuración y su API key | `/opt/shinji-soc-agent` |
+| Código del agente, su configuración y su API key (de root; el agente solo los lee) | `/opt/shinji-soc-agent` |
+| Lo que escribe el agente (hasta dónde leyó cada log) | `/var/lib/shinji-soc-agent` |
 | Servicio | `shinji-soc-agent` (systemd) |
 | Usuario sin privilegios que lo ejecuta | `shinji-soc`, en el grupo `adm` para poder leer logs |
 | Permisos acotados con `sudo` | `/etc/sudoers.d/shinji-soc-agent` |
 | Jail de fail2ban para los bloqueos aprobados en el panel | `/etc/fail2ban/jail.d/shinjisoc.conf` |
 | Comando para desinstalarlo | `/usr/local/sbin/shinji-soc-uninstall` |
 | Comando del WAF opcional | `/usr/local/sbin/shinji-soc-waf` |
+| Actualización automática: comando, temporizador y configuración | `/usr/local/sbin/shinji-soc-agent-update`, `shinji-soc-agent-update.timer`, `/etc/default/shinji-soc-agent-update` |
 
 El agente no corre como root. Con `sudo` solo puede hacer seis cosas: bloquear y desbloquear IPs en su jail de fail2ban, terminar un proceso, dar permiso de lectura a un log, listar las conexiones con `ss -tunapH` (ese comando exacto, que solo lee) y cambiar el modo del WAF (solo `shinji-soc-waf modo deteccion` y `shinji-soc-waf modo bloqueo`, letra por letra). Terminar un proceso y dar lectura pasan por scripts propios que validan lo que reciben: `kill_process.sh` solo termina el proceso si su línea de comando sigue siendo la del evento (para no matar un PID reutilizado) y `grant_log_access.sh` solo acepta rutas bajo `/var/log`, `/opt`, `/srv` y `/home`.
 
@@ -139,6 +141,39 @@ Lo que fijes ahí gana sobre lo que el agente detecta solo.
 ### WAF opcional
 
 El agente deja instalado el comando `shinji-soc-waf`, que pone un firewall de aplicaciones web (nginx + ModSecurity + OWASP CRS) delante de tus sitios. No se activa solo: ver [WAF.md](WAF.md).
+
+## Actualización automática
+
+El agente se actualiza solo y **sigue la versión del panel**: nunca queda más nuevo que el panel al que reporta.
+
+Cada hora (con un retraso al azar de hasta 15 minutos, para que no se reinicien todos los servidores a la vez), el temporizador `shinji-soc-agent-update.timer`:
+
+1. Le pregunta al panel qué versión del agente tiene (el hash de su `agent/install.sh`).
+2. Si es la instalada, no hace nada.
+3. Si es otra, baja `agent/install.sh` de GitHub (rama `main`) y lo instala **solo si coincide** con la del panel, con la misma dirección y API key. Si el panel todavía no se actualizó, o GitHub ya avanzó, espera a la próxima hora.
+
+El panel nunca entrega código: solo dice qué versión. Así, quien tomara el control del panel no podría hacer que los agentes instalen otra cosa; como mucho, frenar sus actualizaciones. El código viene de GitHub, igual que el del panel.
+
+En la página del servidor, en el informe, el dato **Agente** muestra la versión, si coincide con la del panel y la última revisión. Si una revisión falla, aparece un aviso; el detalle está en el servidor:
+
+```bash
+sudo shinji-soc-agent-update --estado
+journalctl -u shinji-soc-agent-update -n 30
+```
+
+| Para | Comando |
+|---|---|
+| Revisar y actualizar ahora (sin esperar la hora) | `sudo shinji-soc-agent-update` |
+| Ver la versión instalada y la última revisión | `sudo shinji-soc-agent-update --estado` |
+| Desactivarla (reinstalar no la vuelve a activar) | `sudo shinji-soc-agent-update --desactivar` |
+| Activarla de nuevo | `sudo shinji-soc-agent-update --activar` |
+| Reintentar una versión que falló al instalarse | `sudo shinji-soc-agent-update --reintentar` |
+
+Una versión que falla al instalarse queda anotada y no se reintenta sola; se prueba de nuevo con `--reintentar` o cuando haya otra. Para usar un fork propio, cambia `SHINJI_SOC_UPDATE_URL` en `/etc/default/shinji-soc-agent-update`.
+
+Necesita que el panel tenga montada la carpeta `agent/` del repositorio (viene en el `docker-compose.yml` desde esta versión): con un panel anterior, el agente avisa "el panel no informa la versión del agente" y no se actualiza.
+
+**Agentes instalados antes del 28 de noviembre de 2026** no tienen el actualizador: reinstálalos una vez (sección siguiente) y desde ahí se actualizan solos. Esa reinstalación también deja los archivos del agente como propiedad de root: antes eran del usuario `shinji-soc`, que podía modificar scripts que corren como root.
 
 ## Reinstalar, actualizar o cambiar la dirección del panel
 

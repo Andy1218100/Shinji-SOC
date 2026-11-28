@@ -1,0 +1,11 @@
+[Unit]
+Description=Shinji SOC - revisar cada hora si hay una version nueva del agente
+
+[Timer]
+OnCalendar=hourly
+# Al azar, para que los servidores no se actualicen todos a la vez.
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

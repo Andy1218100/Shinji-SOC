@@ -18,7 +18,7 @@ Shinji SOC vigila servidores Linux (Debian, Ubuntu, Proxmox VE) desde un panel w
 - **Auditoría con Claude (MCP):** un servidor MCP permite que Claude Code o Claude Desktop revisen y corrijan los textos de la IA local con tu plan de Claude (sin API key de Anthropic) y con datos minimizados. Ver la [guía del servidor MCP](docs/MCP.md).
 - **Notificaciones:** Telegram, ntfy o correo.
 - **Cuentas con MFA obligatorio:** roles super admin, admin y solo lectura; códigos de respaldo de un solo uso.
-- **Operación:** publicación por HTTPS con Cloudflare Tunnel (sin abrir puertos), actualización automática desde GitHub, respaldos automáticos, retención de datos y configuración desde el propio panel.
+- **Operación:** publicación por HTTPS con Cloudflare Tunnel (sin abrir puertos), actualización automática desde GitHub del panel y de los agentes (que siguen la versión del panel), respaldos automáticos, retención de datos y configuración desde el propio panel.
 
 ## Requisitos
 
@@ -50,7 +50,7 @@ curl -fsSL https://raw.githubusercontent.com/Andy1218100/Shinji-SOC/main/agent/i
 sudo bash /tmp/install.sh https://panel.tudominio.com LA_API_KEY
 ```
 
-Sin Cloudflare Tunnel, usa `http://IP_DEL_SERVIDOR:8000`. Para quitar el agente y todo lo que instaló (servicio, usuario, sudoers, jail de fail2ban y los permisos de lectura dados desde el panel):
+Sin Cloudflare Tunnel, usa `http://IP_DEL_SERVIDOR:8000`. El agente se actualiza solo cada hora hasta la versión que tenga el panel ([actualización automática](docs/AGENTE.md#actualización-automática)); `sudo shinji-soc-agent-update --estado` muestra su versión. Para quitar el agente y todo lo que instaló (servicio, usuario, sudoers, jail de fail2ban y los permisos de lectura dados desde el panel):
 
 ```bash
 sudo shinji-soc-uninstall --dry-run   # muestra lo que haría
@@ -63,7 +63,7 @@ Después borra el servidor del panel (**Monitoreo** > el servidor > **Eliminar**
 
 El WAF es opcional y se instala en el servidor donde corre la aplicación web (y `cloudflared`). Los comandos `shinji-soc-waf` van en ese servidor, como root; los `curl` de prueba de los pasos 5 y 7, en cualquier equipo. Todo el detalle está en la [guía del WAF](docs/WAF.md).
 
-**0. Antes: panel y agente al día.** En el servidor del panel, `sudo bash scripts/update.sh` (o espera la actualización automática). En el servidor de la aplicación, reinstala el agente: descarga el `install.sh` nuevo (ver arriba) y corre
+**0. Antes: panel y agente al día.** En el servidor del panel, `sudo bash scripts/update.sh` (o espera la actualización automática). Con la actualización automática del agente, en la hora siguiente el agente se pone en la misma versión; si es un agente instalado antes del 28 de noviembre de 2026, reinstálalo una vez: descarga el `install.sh` nuevo (ver arriba) y corre
 
 ```bash
 sudo bash -c '. /opt/shinji-soc-agent/.env && bash /tmp/install.sh "$SHINJI_SOC_SERVER_URL" "$SHINJI_SOC_API_KEY" "${SHINJI_SOC_CA_FILE:-}"'

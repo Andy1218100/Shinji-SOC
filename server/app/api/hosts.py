@@ -16,7 +16,7 @@ from app.models.user import User
 from app.models.vulnerability import InstalledPackage, VulnerabilityFinding
 from app.schemas.host import (GrantLogAccessRequest, HostCreate, HostCreated, HostDeleteRequest, HostOut,
                               WafModeRequest)
-from app.services import auth, geoip
+from app.services import agent_version, auth, geoip
 
 router = APIRouter(prefix="/api/v1/hosts", tags=["hosts"])
 
@@ -205,4 +205,5 @@ async def get_system_report(host_id: str, db: AsyncSession = Depends(get_db)):
         "audited_at": report.audited_at,
         "audit_note": report.audit_note,
         "generated_at": report.generated_at,
+        "panel_agent_version": (agent_version.installer_sha256() or "")[:12] or None,
     }

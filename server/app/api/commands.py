@@ -9,9 +9,16 @@ from app.core.db import get_db
 from app.models.host import Host
 from app.models.security import BlockedIP, Command
 from app.schemas.security import CommandOut, CommandResultIn
-from app.services import vuln_scan
+from app.services import agent_version, vuln_scan
 
 router = APIRouter(prefix="/api/v1", tags=["commands"])
+
+
+@router.get("/agent/version")
+async def agent_installer_version(host: Host = Depends(get_current_host)):
+    """Que version del agente tiene este panel (la usa la actualizacion
+    automatica de los agentes)."""
+    return {"installer_sha256": agent_version.installer_sha256()}
 
 
 @router.get("/commands/pending", response_model=list[CommandOut])

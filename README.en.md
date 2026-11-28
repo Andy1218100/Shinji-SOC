@@ -20,7 +20,7 @@ Shinji SOC watches Linux servers (Debian, Ubuntu, Proxmox VE) from a web panel t
 - **AI audit with Claude (MCP):** an MCP server lets Claude Code or Claude Desktop review and correct the local AI's text using your Claude plan (no Anthropic API key), with minimized data. The repository includes a Claude skill, `/conectar-shinji-soc-mcp`, that sets up the connection step by step with multiple-choice questions. See the [MCP guide](docs/MCP.md).
 - **Notifications:** Telegram, ntfy or email.
 - **Accounts with mandatory MFA:** super admin, admin and read-only roles; single-use recovery codes.
-- **Operations:** HTTPS publishing through Cloudflare Tunnel (no open ports), automatic updates from GitHub, automatic backups, data retention and configuration from the panel itself.
+- **Operations:** HTTPS publishing through Cloudflare Tunnel (no open ports), automatic updates from GitHub for the panel and the agents (agents follow the panel's version), automatic backups, data retention and configuration from the panel itself.
 
 ## Requirements
 

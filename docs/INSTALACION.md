@@ -254,7 +254,7 @@ Instala un temporizador de systemd (`shinji-soc-update.timer`). En cada corrida:
    - respalda la base en `backups/shinjisoc-AAAAMMDD-HHMMSS-antes-de-actualizar.dump` (conserva los últimos 5);
    - actualiza, reconstruye los contenedores y comprueba que el panel responda;
    - si no responde en 3 minutos, vuelve a la versión anterior y no reintenta esa versión hasta que salga otra.
-4. Si cambió el agente, lo avisa en el registro: los agentes se reinstalan a mano ([guía del agente](AGENTE.md#reinstalar-actualizar-o-cambiar-la-dirección-del-panel)).
+4. Si cambió el agente, lo avisa en el registro. Los agentes con actualización automática se ponen en la versión del panel solos, en la hora siguiente; los instalados antes del 28 de noviembre de 2026 se reinstalan una vez a mano ([guía del agente](AGENTE.md#actualización-automática)).
 
 No toca nada si encuentra archivos del proyecto modificados a mano: el `.env` y `docker-compose.override.yml` no cuentan, porque no son parte del repositorio.
 

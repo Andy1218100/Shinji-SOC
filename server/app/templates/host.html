@@ -377,6 +377,7 @@ async function loadSystemReport() {
       <div><div class="report-fact-label">RAM</div><div class="report-fact-value">${r.mem_total_mb ? Math.round(r.mem_total_mb) + " MB" : "-"}</div></div>
       <div><div class="report-fact-label">Disco</div><div class="report-fact-value">${r.disk_total_gb ? Math.round(r.disk_total_gb) + " GB" : "-"}</div></div>
       <div><div class="report-fact-label">Ultimo informe</div><div class="report-fact-value">${formatDate(data.generated_at)}</div></div>
+      <div><div class="report-fact-label">Agente</div><div class="report-fact-value">${agentVersionText(r, data.panel_agent_version)}</div></div>
       <div><div class="report-fact-label">Logins SSH / Proxmox</div><div class="report-fact-value">${
         r.auth_log_source === 'journal' ? 'vigilados (journal)'
         : r.auth_log_source ? `vigilados (${esc(r.auth_log_source)})`
@@ -418,6 +419,25 @@ async function loadSystemReport() {
   if (isAdmin) { wireGrantButtons(); wireWafModeButtons(); }
 }
 loadSystemReport();
+
+// Version del agente y su actualizacion automatica (agent/update_agent.sh).
+function agentVersionText(r, panelVersion) {
+  if (!r.agent_version) return 'sin actualizacion automatica (instalado antes; reinstalalo una vez)';
+  const u = r.agent_update || {};
+  let text = esc(r.agent_version);
+  if (panelVersion) {
+    text += panelVersion === r.agent_version
+      ? ' · igual al panel'
+      : ` · <span class="badge warn" title="Version del panel: ${esc(panelVersion)}">el panel tiene otra version</span>`;
+  }
+  text += ` · ${u.auto ? 'actualizacion automatica' : 'actualizacion automatica desactivada'}`;
+  if (u.result === 'error') {
+    text += ` · <span class="badge warn" title="${esc(u.message || '')}">fallo la ultima revision</span>`;
+  } else if (u.last_check) {
+    text += ` · revisado ${formatDate(u.last_check)}`;
+  }
+  return text;
+}
 
 let pendingGrantPath = null;
 

@@ -7,6 +7,13 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=/opt/shinji-soc-agent
 EnvironmentFile=-/opt/shinji-soc-agent/.env
+# Lo que el agente escribe (hasta donde leyo cada log) va en
+# /var/lib/shinji-soc-agent; sus archivos en /opt son de root y solo los lee.
+StateDirectory=shinji-soc-agent
+Environment=SHINJI_SOC_LOG_STATE=/var/lib/shinji-soc-agent/log_state.json
+Environment=SHINJI_SOC_AUTH_STATE=/var/lib/shinji-soc-agent/auth_state.json
+Environment=SHINJI_SOC_WAF_STATE=/var/lib/shinji-soc-agent/waf_state.json
+Environment=PYTHONDONTWRITEBYTECODE=1
 ExecStart=/opt/shinji-soc-agent/.venv/bin/python /opt/shinji-soc-agent/main.py
 Restart=on-failure
 RestartSec=5

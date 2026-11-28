@@ -1,0 +1,9 @@
+[Unit]
+Description=Shinji SOC - actualizacion del agente desde GitHub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/shinji-soc-agent-update --revisar
+TimeoutStartSec=30min

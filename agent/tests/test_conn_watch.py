@@ -116,6 +116,19 @@ class InstallerTests(unittest.TestCase):
         missing = [m for m in modules if f"$INSTALL_DIR/{m}" not in installer]
         self.assertEqual(missing, [], "falta embeber en install.sh (agent/_build_install.sh)")
 
+    def test_updater_and_root_owned_files(self):
+        agent_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(agent_dir, "install.sh"), encoding="utf-8") as fh:
+            installer = fh.read()
+        for needed in ("/usr/local/sbin/shinji-soc-agent-update",
+                       "/etc/systemd/system/shinji-soc-agent-update.timer",
+                       'chown -R root:shinji-soc "$INSTALL_DIR"',
+                       "StateDirectory=shinji-soc-agent"):
+            self.assertIn(needed, installer)
+        # Regresion: los archivos del agente eran del usuario shinji-soc, que
+        # podia reescribir scripts que corren como root.
+        self.assertNotIn('chown -R shinji-soc:shinji-soc "$INSTALL_DIR"', installer)
+
 
 if __name__ == "__main__":
     unittest.main()

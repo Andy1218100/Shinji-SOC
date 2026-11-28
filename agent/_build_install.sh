@@ -118,6 +118,10 @@ emit_file "grant_log_access.sh"  '$INSTALL_DIR/grant_log_access.sh' 755
 emit_file "uninstall.sh"         '/usr/local/sbin/shinji-soc-uninstall' 755
 # WAF opcional (no se instala solo): sudo shinji-soc-waf instalar
 emit_file "waf.sh"               '/usr/local/sbin/shinji-soc-waf' 755
+# Actualizacion automatica desde GitHub (temporizador de systemd, cada hora).
+emit_file "update_agent.sh"      '/usr/local/sbin/shinji-soc-agent-update' 755
+emit_file "shinji-soc-agent-update.service" '/etc/systemd/system/shinji-soc-agent-update.service'
+emit_file "shinji-soc-agent-update.timer"   '/etc/systemd/system/shinji-soc-agent-update.timer'
 
 cat >> "$OUT" <<'MID_EOF'
 if [[ ! -f "$INSTALL_DIR/config.yaml" ]]; then
@@ -144,9 +148,25 @@ if [ -n "$CA_FILE" ]; then
   echo "SHINJI_SOC_CA_FILE=$INSTALL_DIR/ca.crt" >> "$INSTALL_DIR/.env"
   echo "Usando la CA de $CA_FILE para verificar el HTTPS del servidor."
 fi
+# Los archivos del agente son de root y el agente solo los lee. Antes eran
+# del usuario shinji-soc: podia reescribir kill_process.sh o el pip del venv,
+# que corren como root (por sudo o al reinstalar/actualizar).
+chown -R root:shinji-soc "$INSTALL_DIR"
+chmod -R u=rwX,g=rX,o= "$INSTALL_DIR"
 chmod 600 "$INSTALL_DIR/.env"
 
-chown -R shinji-soc:shinji-soc "$INSTALL_DIR"
+# Lo que el agente escribe (hasta donde leyo cada log) va aparte. Se mueve
+# lo de una instalacion anterior para no releer ni saltear lineas.
+STATE_DIR=/var/lib/shinji-soc-agent
+mkdir -p "$STATE_DIR"
+for f in log_state.json auth_state.json waf_state.json; do
+  if [ -f "$INSTALL_DIR/$f" ] && [ ! -L "$INSTALL_DIR/$f" ] && [ ! -e "$STATE_DIR/$f" ]; then
+    mv "$INSTALL_DIR/$f" "$STATE_DIR/$f"
+  fi
+  rm -f "$INSTALL_DIR/$f"
+done
+chown -R shinji-soc:shinji-soc "$STATE_DIR"
+chmod 750 "$STATE_DIR"
 
 # fail2ban: jail dedicado para bloqueos manuales via panel
 MID2_EOF
@@ -185,6 +205,34 @@ emit_file "shinji-soc-agent.service" '/etc/systemd/system/shinji-soc-agent.servi
 cat >> "$OUT" <<'TAIL_EOF'
 systemctl daemon-reload
 systemctl enable shinji-soc-agent
+
+# Actualizacion automatica: queda activada salvo que se haya desactivado
+# antes (shinji-soc-agent-update --desactivar); reinstalar no la reactiva.
+UPDATE_CONF=/etc/default/shinji-soc-agent-update
+if [ ! -f "$UPDATE_CONF" ]; then
+  cat > "$UPDATE_CONF" <<'UPD_EOF'
+# Actualizacion automatica del agente (shinji-soc-agent-update).
+# 1 = revisa cada hora en GitHub; 0 = desactivada.
+SHINJI_SOC_AUTO_UPDATE=1
+# De donde se baja el instalador (por defecto, la rama main del repositorio
+# oficial). Descomentar para usar un fork propio:
+#SHINJI_SOC_UPDATE_URL=https://raw.githubusercontent.com/USUARIO/Shinji-SOC/main/agent/install.sh
+UPD_EOF
+  chmod 644 "$UPDATE_CONF"
+fi
+# Version instalada: el hash de este instalador (el actualizador lo compara
+# con el de GitHub para saber si hay una version nueva).
+mkdir -p /var/lib/shinji-soc-agent-update
+chmod 755 /var/lib/shinji-soc-agent-update
+if [ -f "$0" ]; then
+  sha256sum "$0" | cut -d' ' -f1 > /var/lib/shinji-soc-agent-update/installed.sha256
+fi
+if grep -q '^SHINJI_SOC_AUTO_UPDATE=0' "$UPDATE_CONF"; then
+  echo "Actualizacion automatica: desactivada (shinji-soc-agent-update --activar para activarla)."
+else
+  systemctl enable --now shinji-soc-agent-update.timer
+  echo "Actualizacion automatica: activada (revisa cada hora en GitHub)."
+fi
 # restart (no start): si install.sh se re-corre sobre un agente que ya
 # estaba activo, "start" no hace nada y el proceso se queda sin el grupo
 # "adm" recien agregado hasta el proximo reinicio manual.

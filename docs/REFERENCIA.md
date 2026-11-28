@@ -252,7 +252,7 @@ Sin Cloudflare Tunnel, cambia la dirección por `http://IP_DEL_SERVIDOR:8000`. L
 
 ## Actualizar versiones
 
-Shinji SOC en sí se actualiza con `scripts/update.sh`, a mano o cada hora con el temporizador de `scripts/install_auto_update.sh` (ver el [manual de instalación](INSTALACION.md#8-actualización-automática)). Las imágenes de terceros se actualizan a mano:
+Shinji SOC en sí se actualiza con `scripts/update.sh`, a mano o cada hora con el temporizador de `scripts/install_auto_update.sh` (ver el [manual de instalación](INSTALACION.md#8-actualización-automática)). Los agentes se actualizan solos hasta la versión del panel: el panel informa el hash de su `agent/install.sh` (`GET /api/v1/agent/version`, con la API key del agente) y cada agente instala el de GitHub solo si coincide ([guía del agente](AGENTE.md#actualización-automática)). Las imágenes de terceros se actualizan a mano:
 
 Las imágenes tienen versión fija: `ollama/ollama:0.40.16`, `timescale/timescaledb:2.32.0-pg16` y `cloudflare/cloudflared:2026.10.7`. Con `latest`, cualquier `docker compose pull` cambiaba el motor de la IA o de la base sin aviso. Actualiza de a una:
 

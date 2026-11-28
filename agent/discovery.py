@@ -9,6 +9,7 @@ conocidos. Si algo no se puede determinar, se devuelve vacio/None en vez de
 fallar -- el resto del agente ya esta hecho para degradar con gracia.
 """
 
+import json
 import logging
 import os
 import platform
@@ -357,8 +358,41 @@ def detect_service_accounts() -> list[str]:
     return sorted(running_users & system_accounts)
 
 
+UPDATE_STATE_DIR = "/var/lib/shinji-soc-agent-update"
+
+
+def detect_agent_version() -> dict:
+    """Version instalada (hash del instalador) y ultima revision de la
+    actualizacion automatica (los escribe shinji-soc-agent-update)."""
+    info: dict = {}
+    try:
+        with open(os.path.join(UPDATE_STATE_DIR, "installed.sha256"), encoding="utf-8") as fh:
+            value = fh.read().strip()
+        if len(value) == 64 and all(c in "0123456789abcdef" for c in value):
+            info["agent_version"] = value[:12]
+    except OSError:
+        pass
+    try:
+        with open(os.path.join(UPDATE_STATE_DIR, "status.json"), encoding="utf-8") as fh:
+            status = json.load(fh)
+        if isinstance(status, dict):
+            info["agent_update"] = {
+                "auto": bool(status.get("auto")),
+                "last_check": str(status.get("last_check") or "")[:40] or None,
+                "result": str(status.get("result") or "")[:20] or None,
+                "message": str(status.get("message") or "")[:300] or None,
+            }
+    except (OSError, ValueError):
+        pass
+    if "agent_version" in info and "agent_update" not in info:
+        # Recien instalado: todavia no hubo una revision.
+        info["agent_update"] = {"auto": os.path.exists("/etc/systemd/system/timers.target.wants/shinji-soc-agent-update.timer"),
+                                "last_check": None, "result": None, "message": None}
+    return info
+
+
 def full_report() -> dict:
-    report = {**detect_os(), **detect_hardware()}
+    report = {**detect_os(), **detect_hardware(), **detect_agent_version()}
     report["services"] = detect_running_services()
     report["listening_ports"] = detect_listening_ports()
     log_info = detect_log_paths()
