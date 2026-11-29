@@ -111,7 +111,7 @@ El agente no corre como root. Con `sudo` solo puede hacer seis cosas: bloquear y
 - **Inicios de sesión** de SSH y de la web de Proxmox: cuándo, servicio, resultado, usuario e IP. Nunca las líneas del log.
 - **Procesos** de cuentas de servicio que lanzan programas sospechosos: usuario, PID y línea de comando.
 - **Inventario de paquetes** (`dpkg`), una vez al día.
-- **Conexiones:** los puertos en escucha y las conexiones TCP salientes a IPs públicas (dirección, puerto, cuenta y proceso), cada minuto si hay cambios. No captura paquetes ni contenido ([cómo se usa](REFERENCIA.md#conexiones-del-host)).
+- **Conexiones:** los puertos en escucha y las conexiones TCP salientes a IPs públicas (dirección, puerto, cuenta y proceso), cada minuto si hay cambios. Con cada una, quién lanzó el proceso: el servicio de systemd o la sesión, el usuario que había iniciado sesión, el paquete Debian y los procesos padre. No captura paquetes ni contenido ([cómo se usa](REFERENCIA.md#conexiones-del-host)).
 - **Informe del sistema:** SO, hardware, servicios, puertos en escucha y logs encontrados, al arrancar y una vez al día.
 
 Todo va al panel por la dirección que le diste al instalar, autenticado con la API key de ese servidor. El agente no manda nada a ningún otro lado.

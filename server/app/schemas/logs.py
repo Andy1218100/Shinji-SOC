@@ -127,6 +127,25 @@ class SystemReportIn(BaseModel):
     auth_log_source: str | None = None
 
 
+class ParentIn(BaseModel):
+    pid: int | None = None
+    name: str | None = Field(default=None, max_length=64)
+    user: str | None = Field(default=None, max_length=64)
+    cmdline: str | None = Field(default=None, max_length=300)
+
+
+class ProcessContextIn(BaseModel):
+    """Quien lanzo el proceso (agent/proc_context.py)."""
+    unit: str | None = Field(default=None, max_length=128)  # servicio de systemd
+    container: str | None = Field(default=None, max_length=64)
+    session_user: str | None = Field(default=None, max_length=64)  # sesion SSH/consola de este usuario
+    login_user: str | None = Field(default=None, max_length=64)  # quien inicio sesion (sobrevive a sudo)
+    started_at: datetime | None = None
+    program: str | None = Field(default=None, max_length=200)
+    package: str | None = Field(default=None, max_length=64)
+    parents: list[ParentIn] = Field(default_factory=list, max_length=6)
+
+
 class ListenerIn(BaseModel):
     proto: str = Field(pattern="^(tcp|udp)$")
     address: str = Field(max_length=64)
@@ -135,6 +154,7 @@ class ListenerIn(BaseModel):
     process: str | None = Field(default=None, max_length=64)
     pid: int | None = None
     cmdline: str | None = Field(default=None, max_length=1000)
+    context: ProcessContextIn | None = None
 
 
 class OutboundIn(BaseModel):
@@ -147,6 +167,7 @@ class OutboundIn(BaseModel):
     process: str | None = Field(default=None, max_length=64)
     pid: int | None = None
     cmdline: str | None = Field(default=None, max_length=1000)
+    context: ProcessContextIn | None = None
 
 
 class ConnectionsIn(BaseModel):

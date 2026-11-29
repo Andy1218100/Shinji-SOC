@@ -21,6 +21,8 @@ import re
 import subprocess
 import time
 
+import proc_context
+
 try:
     import pwd
 except ImportError:  # Windows (tests): sin nombres de usuario
@@ -144,8 +146,14 @@ def _user(uid: int) -> tuple[str | None, bool]:
     return _user_cache[uid]
 
 
-def snapshot(proc_net: str = PROC_NET, owners: dict | None = None) -> tuple[list[dict], list[dict]]:
-    """(puertos en escucha, conexiones TCP salientes a IPs publicas)."""
+_contexts = proc_context.Cache()
+
+
+def snapshot(proc_net: str = PROC_NET, owners: dict | None = None,
+             contexts: proc_context.Cache | None = None) -> tuple[list[dict], list[dict]]:
+    """(puertos en escucha, conexiones TCP salientes a IPs publicas). Cada
+    uno lleva el contexto del proceso (quien lo lanzo: proc_context.py)."""
+    contexts = _contexts if contexts is None else contexts
     sockets = []
     for name, proto in (("tcp", "tcp"), ("tcp6", "tcp"), ("udp", "udp"), ("udp6", "udp")):
         sockets += parse_proc_net(_read(os.path.join(proc_net, name)), proto)
@@ -175,7 +183,8 @@ def snapshot(proc_net: str = PROC_NET, owners: dict | None = None) -> tuple[list
             user, _ = _user(s["uid"])
             process, pid = owner(s, True)
             listeners.append({"proto": s["proto"], "address": s["local_ip"], "port": s["local_port"],
-                              "user": user, "process": process, "pid": pid, "cmdline": _cmdline(pid)})
+                              "user": user, "process": process, "pid": pid, "cmdline": _cmdline(pid),
+                              "context": contexts.get(pid)})
             continue
         if s["proto"] != "tcp" or s["state"] != TCP_ESTABLISHED or s["local_port"] in listening_tcp_ports:
             continue  # solo salientes: las que llegan a un puerto propio en escucha son entrantes
@@ -188,7 +197,8 @@ def snapshot(proc_net: str = PROC_NET, owners: dict | None = None) -> tuple[list
         process, pid = owner(s, False)
         outbound.append({"proto": "tcp", "local_port": s["local_port"], "remote_ip": s["remote_ip"],
                          "remote_port": s["remote_port"], "user": user, "service_account": service,
-                         "process": process, "pid": pid, "cmdline": _cmdline(pid)})
+                         "process": process, "pid": pid, "cmdline": _cmdline(pid),
+                         "context": contexts.get(pid)})
     return listeners, outbound
 
 

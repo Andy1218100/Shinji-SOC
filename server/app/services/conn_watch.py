@@ -13,6 +13,10 @@ del sistema, con el proceso que las abrio):
 
 La accion sugerida es terminar el proceso (si se conoce su PID): bloquear
 la IP con fail2ban corta lo que entra, no lo que sale.
+
+Cada evento lleva quien lo hizo (servicio de systemd, sesion, usuario,
+paquete, procesos padre) y las senales calculadas en known_processes.py; si
+el programa esta marcado como conocido, el evento queda como "info".
 """
 
 from datetime import datetime, timezone
@@ -23,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.host import Host
 from app.models.security import HostListener
 from app.schemas.logs import ConnectionsIn, ListenerIn, OutboundIn
-from app.services import ids, netlists
+from app.services import ids, known_processes, netlists
 
 # Salidas normales de cualquier servicio: DNS, NTP, HTTP(S), DNS sobre TLS.
 COMMON_PORTS = {53, 80, 123, 443, 853}
@@ -65,13 +69,11 @@ async def _listeners(session: AsyncSession, host: Host, listeners: list[Listener
     await session.commit()
 
     for item in new:
-        await ids.create_event(
-            session, host, "new_listener", f"local:{item.proto}/{item.port}",
-            {"proto": item.proto, "port": item.port, "address": item.address, "user": item.user,
-             "process": item.process, "pid": item.pid, "cmdline": item.cmdline},
-            severity="critical" if _shell_like(item.process) else "warning",
-            suggested_action=_kill_action(item.pid, item.cmdline),
-        )
+        detail = {"proto": item.proto, "port": item.port, "address": item.address, "user": item.user,
+                  "process": item.process, "pid": item.pid, "cmdline": item.cmdline,
+                  "context": _context(item.context)}
+        await _create(session, host, "new_listener", f"local:{item.proto}/{item.port}", detail,
+                      known_processes.severity("new_listener", detail), _kill_action(item.pid, item.cmdline))
 
 
 async def _outbound(session: AsyncSession, host: Host, conn: OutboundIn) -> None:
@@ -80,18 +82,34 @@ async def _outbound(session: AsyncSession, host: Host, conn: OutboundIn) -> None
         return
     remote = str(ip)
     detail = {"proto": conn.proto, "remote_port": conn.remote_port, "local_port": conn.local_port,
-              "user": conn.user, "process": conn.process, "pid": conn.pid, "cmdline": conn.cmdline}
+              "user": conn.user, "process": conn.process, "pid": conn.pid, "cmdline": conn.cmdline,
+              "context": _context(conn.context)}
 
     if netlists.threat_match(remote):
         kind, severity = "malicious_connection", "critical"
     elif conn.service_account and conn.remote_port not in COMMON_PORTS:
-        kind, severity = "service_outbound", "critical" if _shell_like(conn.process) else "warning"
+        kind = "service_outbound"
+        bad, _ = known_processes.signals(kind, detail)
+        severity = "critical" if bad or _shell_like(conn.process) else "warning"
     else:
         return
     if await ids._open_event(session, host.id, kind, remote):
         return
-    await ids.create_event(session, host, kind, remote, detail, severity=severity,
-                           suggested_action=_kill_action(conn.pid, conn.cmdline))
+    await _create(session, host, kind, remote, detail, severity, _kill_action(conn.pid, conn.cmdline))
+
+
+def _context(ctx) -> dict | None:
+    return ctx.model_dump(mode="json", exclude_none=True) if ctx is not None else None
+
+
+async def _create(session: AsyncSession, host: Host, kind: str, source: str, detail: dict, severity: str,
+                  action: str | None) -> None:
+    detail["quien"] = known_processes.who_text(detail)
+    bad, good = known_processes.signals(kind, detail)
+    detail["senales"] = {"intrusion": bad, "legitimo": good}
+    rule = await known_processes.find_rule(session, host.id, kind, detail)
+    await ids.create_event(session, host, kind, source, detail, severity=severity, suggested_action=action,
+                           known_rule=rule)
 
 
 async def process_connections(session: AsyncSession, host: Host, payload: ConnectionsIn) -> None:

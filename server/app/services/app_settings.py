@@ -73,6 +73,10 @@ CATALOG: tuple[Field, ...] = (
           optional=True),
     Field("MAXMIND_LICENSE_KEY", "maxmind_license_key", "MaxMind License Key", "Mapa de ataques (GeoIP)", "secret",
           "En tu cuenta de MaxMind: Manage License Keys. Despues usa \"Descargar base GeoIP\"."),
+    Field("ATTACK_MAP_HOME", "attack_map_home", "Ubicacion de tus servidores", "Mapa de ataques (GeoIP)", "str",
+          "Para los arcos del mapa, como latitud,longitud (ej. -33.45,-70.66 es Santiago). Se usa cuando la IP del "
+          "host no es publica (detras de NAT o de un tunel). Vacio: el mapa muestra los origenes sin arcos.",
+          optional=True),
     Field("NOTIFY_MIN_SEVERITY", "notify_min_severity", "Avisar eventos", "Notificaciones", "choice",
           "Solo criticos: lo grave (fuerza bruta contra root, login tras fallos, webshell). Advertencias: tambien escaneos de rutas, que en un servidor expuesto son constantes.",
           choices=("critical", "warning"), choice_labels=("Solo criticos", "Advertencias y criticos"),

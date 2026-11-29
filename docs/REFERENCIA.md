@@ -67,6 +67,31 @@ El agente lee cada minuto las conexiones activas del sistema (`/proc/net/tcp`, `
 
 El panel marca como sospechosa la salida de una cuenta de servicio a puertos que no sean DNS (53), HTTP/HTTPS (80, 443), NTP (123) o DNS sobre TLS (853), y cualquier salida a una red de Spamhaus DROP. La acción sugerida es terminar el proceso: bloquear la IP con fail2ban corta lo que entra, no lo que sale.
 
+**Quién lo hizo.** Con cada puerto y cada conexión, el agente manda el contexto del proceso, leído de `/proc/<pid>/` sin `sudo` (`agent/proc_context.py`):
+
+| Dato | De dónde sale |
+|---|---|
+| Servicio de systemd que lo lanzó (`nginx.service`), o la sesión SSH/consola de un usuario | `/proc/<pid>/cgroup` |
+| Usuario que había iniciado sesión, aunque después usara `sudo` | `/proc/<pid>/loginuid` |
+| Contenedor (podman, docker, LXC) | `/proc/<pid>/cgroup` |
+| Cadena de procesos padre (hasta 4) | `/proc/<pid>/status` |
+| Paquete Debian del programa | `dpkg-query -S` |
+
+Con eso el panel calcula señales (`server/app/services/known_processes.py`) y se las da a la IA como hechos:
+
+- **de intrusión:** un shell o una herramienta de red (`bash`, `nc`, `socat`...) con el puerto o la conexión; un comando de *reverse shell* o de descargar y ejecutar; un programa que corre desde `/tmp`, `/var/tmp` o `/dev/shm`; un shell o intérprete lanzado por el servidor web (webshell). Con alguna, el evento es crítico;
+- **de proceso legítimo:** lo lanzó un servicio de systemd, el programa es de un paquete Debian, corre en un contenedor, escucha solo en `127.0.0.1`.
+
+La notificación de estos eventos (puerto nuevo, salida de cuenta de servicio, conexión maliciosa, proceso sospechoso) sale **después** del análisis de la IA, con quién lo hizo y la recomendación. Si la IA tarda más de 4 minutos o falla, sale igual sin ella.
+
+**Procesos conocidos.** En un evento de puerto nuevo o de salida de una cuenta de servicio, **Es normal** marca el programa como conocido (pide MFA, porque silencia alertas). La regla puede fijar también la cuenta y el servicio de systemd, y valer para ese host o para todos. Los eventos siguientes que coinciden quedan como **info** en "Solo historial": sin notificación ni análisis de IA. Límites a propósito:
+
+- nunca para un shell o una herramienta de red;
+- para un intérprete (`python`, `node`, `php`, `perl`, `ruby`) hay que fijar la cuenta;
+- si el evento tiene una señal de intrusión, la regla no aplica y se alerta igual.
+
+Las reglas se ven y se quitan en **Seguridad > Procesos conocidos**.
+
 Frente a una captura con `tcpdump`, esto dice qué proceso y qué cuenta hizo cada conexión. Con HTTPS, una captura tampoco vería el contenido: TLS está diseñado para impedirlo ([RFC 8446](https://www.rfc-editor.org/rfc/rfc8446)).
 
 Para desactivarlo en un servidor, pon `connections: enabled: false` en `/opt/shinji-soc-agent/config.yaml` y reinicia el agente.
@@ -97,6 +122,8 @@ Para que el log traiga la IP real:
 ## Eventos de seguridad y bloqueos
 
 Cada detección genera un evento con una explicación de la IA y una acción sugerida: bloquear la IP o terminar el proceso. **Nada se bloquea solo:** un admin aprueba cada acción en **Seguridad**. Al aprobar, el servidor deja un comando en cola; el agente lo recoge en su siguiente consulta (cada 10 s) y lo ejecuta.
+
+En **Seguridad > Alertas**, las pestañas separan lo que espera una decisión (tiene acción y nadie la aprobó ni descartó), lo abierto, lo que es solo historial (procesos conocidos) y lo resuelto. El estado dice qué pasó de verdad: "IP bloqueada en AMP" cuando el agente confirmó, "El agente no pudo: ..." con su error, o "Aprobada: esperando al agente". El WAF en modo bloqueo corta peticiones una por una con un 403 y no figura como IP bloqueada.
 
 El bloqueo usa fail2ban con un jail propio (`shinjisoc`) que no detecta nada por su cuenta: solo recibe los bloqueos aprobados en el panel. El agente corre como un usuario sin privilegios; su `sudoers` solo le permite `fail2ban-client set * banip/unbanip *`, terminar procesos con `kill_process.sh`, dar lectura a logs con `grant_log_access.sh`, leer las conexiones con `ss -tunapH` y cambiar el modo del WAF (`shinji-soc-waf modo deteccion|bloqueo`, desde la página del host con MFA).
 
@@ -140,9 +167,22 @@ curl -b cookies.txt -X POST https://panel.tudominio.com/api/v1/alert-rules \
 
 ## Mapa de ataques
 
-En **Seguridad**, cada evento con una IP de origen pública aparece en el mapa, agrupado en clusters. Si el servidor atacado tiene una IP pública geolocalizable (campo IP al crearlo), se dibuja además un arco del origen al servidor. El mapa muestra los últimos 10 minutos; la tabla de eventos conserva todo el historial. Las IPs privadas o reservadas nunca tienen ubicación: no se inventa ninguna.
+En **Seguridad > Ataques en vivo**, con la idea del [Attack Map de T-Pot](https://github.com/telekom-security/t-pot-attack-map) (código propio: el de T-Pot es GPL-3.0). Cuenta cada **intento**, no cada evento (un evento de fuerza bruta agrupa muchos intentos):
 
-La geolocalización usa la base gratuita GeoLite2 de MaxMind, en el propio servidor (sin consultas externas). Los mapas base son de Esri (World Dark Gray Canvas).
+| Servicio | Qué cuenta |
+|---|---|
+| SSH | cada login fallido o con usuario inexistente |
+| Proxmox | cada login fallido en la web (puerto 8006) |
+| WAF | cada petición que superó el umbral de OWASP CRS; "Bloqueado (403)" o "Llegó a la app" según el modo |
+| Web | cada petición a una ruta de escáner (`/.env`, `/wp-login.php`...) en los logs de acceso |
+
+Arriba, los intentos del último minuto, la última hora y las últimas 24 horas, los bloqueados por el WAF y las IPs distintas. El mapa pinta cada origen de la última hora con el color de su servicio (el tamaño crece con la cantidad) y, en vivo, un arco desde el origen hasta tu servidor. Abajo, las IPs y países que más atacan en 24 horas y la lista de intentos en vivo (hora, IP, país, host, servicio, qué intentó y resultado). Los datos llegan por Server-Sent Events (`/api/v1/attack-map/stream`).
+
+Las IPs de Cloudflare o de un túnel no se cuentan: su ubicación no es la del atacante. Las IPs privadas o reservadas se cuentan pero sin ubicación. Los intentos se guardan en la tabla `attack_hits` y se purgan como las peticiones HTTP (`RETENTION_REQUESTS_DAYS`).
+
+Para los arcos hace falta saber dónde está tu servidor: si su IP (campo IP al crearlo) es pública se geolocaliza; si está detrás de NAT o de un túnel, indica la ubicación en **Configuración > Mapa de ataques > Ubicación de tus servidores** (`ATTACK_MAP_HOME`, como `-33.45,-70.66`).
+
+La geolocalización usa la base gratuita GeoLite2 de MaxMind, en el propio servidor (sin consultas externas). Los mapas base son de Esri (World Dark Gray Canvas) y las banderas de [flag-icons](https://github.com/lipis/flag-icons) (MIT), cargadas desde jsDelivr.
 
 ## IA: Ollama local o Claude
 
@@ -192,7 +232,7 @@ Variables que lee `server.py`: `SHINJI_SOC_URL` (por defecto `http://localhost:8
 
 Por Telegram, ntfy o correo (SMTP); un canal sin datos no se usa. Avisan:
 
-- eventos de seguridad desde la severidad elegida (por defecto, solo críticos);
+- eventos de seguridad desde la severidad elegida (por defecto, solo críticos), salvo los de procesos conocidos; los de un proceso del host salen con el análisis de la IA ([quién lo hizo](#conexiones-del-host));
 - alertas de métricas;
 - vulnerabilidades nuevas con solución publicada (un mensaje por escaneo);
 - respaldos atrasados (como máximo una vez al día).

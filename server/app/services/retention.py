@@ -23,7 +23,7 @@ from sqlalchemy import delete, select, text
 from app.core.config import settings
 from app.core.db import SessionLocal
 from app.models.alert import Alert
-from app.models.security import AuthAttempt, Command, IngestedRequest, SecurityEvent
+from app.models.security import AttackHit, AuthAttempt, Command, IngestedRequest, SecurityEvent
 from app.models.vulnerability import VulnerabilityFinding
 
 logger = logging.getLogger("retention")
@@ -78,6 +78,7 @@ async def purge() -> dict:
 
         await run("peticiones HTTP", delete(IngestedRequest).where(IngestedRequest.ts < requests_cut))
         await run("intentos de login", delete(AuthAttempt).where(AuthAttempt.ts < requests_cut))
+        await run("intentos del mapa de ataques", delete(AttackHit).where(AttackHit.ts < requests_cut))
 
         old_events = select(SecurityEvent.id).where(SecurityEvent.status != "open", SecurityEvent.created_at < events_cut)
         # Los comandos apuntan al evento (foreign key): van primero.

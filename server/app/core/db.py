@@ -41,6 +41,7 @@ async def ensure_columns(conn: AsyncConnection) -> None:
         "ALTER TABLE system_reports ADD COLUMN IF NOT EXISTS audit_note TEXT",
         "ALTER TABLE vulnerability_findings ADD COLUMN IF NOT EXISTS audited_at TIMESTAMPTZ",
         "ALTER TABLE vulnerability_findings ADD COLUMN IF NOT EXISTS audit_note TEXT",
+        "ALTER TABLE security_events ADD COLUMN IF NOT EXISTS geo_iso VARCHAR(2)",
     ):
         await conn.execute(text(stmt))
 

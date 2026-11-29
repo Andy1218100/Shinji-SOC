@@ -17,11 +17,13 @@ _PRIVATE_PREFIXES = ("10.", "127.", "192.168.", "172.16.", "172.17.", "172.18.")
 
 
 class GeoResult:
-    def __init__(self, country: str | None, city: str | None, lat: float | None, lon: float | None):
+    def __init__(self, country: str | None, city: str | None, lat: float | None, lon: float | None,
+                 iso: str | None = None):
         self.country = country
         self.city = city
         self.lat = lat
         self.lon = lon
+        self.iso = iso
 
 
 @lru_cache(maxsize=1)
@@ -42,6 +44,10 @@ def is_configured() -> bool:
     return os.path.exists(settings.geoip_db_path)
 
 
+# El mapa en vivo geolocaliza cada intento: una IP que ataca repite miles de
+# veces. La base cambia como mucho una vez por semana (update_geoip_db.sh) y
+# se relee al reiniciar.
+@lru_cache(maxsize=8192)
 def lookup(ip: str) -> GeoResult:
     if any(ip.startswith(p) for p in _PRIVATE_PREFIXES) or ip in ("localhost", "::1"):
         return GeoResult(None, None, None, None)
@@ -57,6 +63,7 @@ def lookup(ip: str) -> GeoResult:
             city=resp.city.name,
             lat=resp.location.latitude,
             lon=resp.location.longitude,
+            iso=(resp.country.iso_code or None),
         )
     except Exception:
         return GeoResult(None, None, None, None)

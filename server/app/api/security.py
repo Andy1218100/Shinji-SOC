@@ -9,8 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, require_admin
 from app.core.db import get_db
-from app.models.security import BlockedIP, Command, SecurityEvent
-from app.schemas.security import BlockedIPOut, SecurityEventOut
+from app.models.host import Host
+from app.models.security import BlockedIP, Command, KnownProcess, SecurityEvent
+from app.models.user import User
+from app.schemas.security import AllowProcessRequest, BlockedIPOut, KnownProcessOut, SecurityEventOut
+from app.services import attack_map, auth, geoip, known_processes
+from app.services.attack_map import attack_hits_bus
 from app.services.event_bus import security_events_bus
 
 router = APIRouter(prefix="/api/v1", tags=["security"])
@@ -22,9 +26,8 @@ SSE_KEEPALIVE_SECONDS = 15
 SSE_MAX_CONNECTION_SECONDS = 300
 
 
-@router.get("/security-events/stream", dependencies=[Depends(get_current_user)])
-async def stream_security_events(request: Request):
-    queue = security_events_bus.subscribe()
+def _sse(request: Request, bus) -> StreamingResponse:
+    queue = bus.subscribe()
 
     async def event_generator():
         started = asyncio.get_event_loop().time()
@@ -38,9 +41,30 @@ async def stream_security_events(request: Request):
                 except asyncio.TimeoutError:
                     yield ": ping\n\n"
         finally:
-            security_events_bus.unsubscribe(queue)
+            bus.unsubscribe(queue)
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+
+@router.get("/security-events/stream", dependencies=[Depends(get_current_user)])
+async def stream_security_events(request: Request):
+    return _sse(request, security_events_bus)
+
+
+@router.get("/attack-map/summary", dependencies=[Depends(get_current_user)])
+async def attack_map_summary(db: AsyncSession = Depends(get_db)):
+    """Contadores, rankings y ultimos intentos para el mapa en vivo."""
+    return await attack_map.summary(db)
+
+
+@router.get("/attack-map/stream", dependencies=[Depends(get_current_user)])
+async def attack_map_stream(request: Request):
+    """Cada lote de intentos nuevos, para dibujar los arcos en vivo."""
+    return _sse(request, attack_hits_bus)
+
+
+async def _host_names(db: AsyncSession) -> dict:
+    return {h.id: h.name for h in (await db.execute(select(Host))).scalars().all()}
 
 
 @router.get("/security-events", response_model=list[SecurityEventOut], dependencies=[Depends(get_current_user)])
@@ -51,8 +75,94 @@ async def list_security_events(
     stmt = select(SecurityEvent).order_by(SecurityEvent.created_at.desc()).limit(500)
     if status:
         stmt = stmt.where(SecurityEvent.status == status)
-    result = await db.execute(stmt)
-    return [SecurityEventOut.model_validate(e) for e in result.scalars().all()]
+    events = (await db.execute(stmt)).scalars().all()
+    names = await _host_names(db)
+    commands: dict = {}
+    ids = [e.id for e in events if e.status == "approved"]
+    if ids:
+        rows = (await db.execute(select(Command).where(Command.security_event_id.in_(ids))
+                                 .order_by(Command.created_at))).scalars().all()
+        commands = {c.security_event_id: c for c in rows}  # el ultimo gana
+    out = []
+    for e in events:
+        item = SecurityEventOut.model_validate(e)
+        item.host_name = names.get(e.host_id)
+        cmd = commands.get(e.id)
+        if cmd is not None:
+            item.command_status, item.command_result = cmd.status, (cmd.result or "")[:300] or None
+        out.append(item)
+    return out
+
+
+@router.post("/security-events/{event_id}/allow")
+async def allow_security_event(event_id: str, payload: AllowProcessRequest, db: AsyncSession = Depends(get_db),
+                               admin: User = Depends(require_admin)):
+    """Marca el programa del evento como conocido: este evento y los
+    proximos iguales quedan como "info" en el historial, sin notificacion.
+    Pide MFA porque silencia alertas."""
+    event = (await db.execute(select(SecurityEvent).where(SecurityEvent.id == event_id))).scalar_one_or_none()
+    if event is None:
+        raise HTTPException(status_code=404, detail="Evento no encontrado")
+    if event.kind not in known_processes.RULE_KINDS:
+        raise HTTPException(status_code=400, detail="Solo los puertos nuevos y las salidas de cuentas de servicio "
+                                                    "se pueden marcar como proceso conocido")
+    if not auth.verify_totp(admin.mfa_secret, payload.mfa_code):
+        raise HTTPException(status_code=401, detail="Codigo MFA invalido")
+    detail = event.detail or {}
+    process = known_processes.process_name(detail)
+    try:
+        known_processes.check_rule(process, payload.match_user and bool(detail.get("user")))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    bad, _ = known_processes.signals(event.kind, detail)
+    if bad:
+        raise HTTPException(status_code=400, detail="El evento tiene senales de intrusion ("
+                                                    + "; ".join(bad) + "): no se marca como conocido")
+    unit = (detail.get("context") or {}).get("unit") if payload.match_unit else None
+    rule = KnownProcess(host_id=event.host_id if payload.scope == "host" else None, kind=event.kind,
+                        process=process, user=detail.get("user") if payload.match_user else None,
+                        unit=unit or None, created_by=admin.username)
+    db.add(rule)
+    await db.flush()
+
+    # Este evento y los abiertos iguales (p. ej. varios puertos del mismo
+    # programa a la vez) pasan a info.
+    opened = (await db.execute(select(SecurityEvent).where(
+        SecurityEvent.kind == event.kind, SecurityEvent.status == "open"))).scalars().all()
+    changed = 0
+    for e in {event, *opened}:
+        if e is event or (known_processes.rule_matches(rule, e.host_id, e.kind, e.detail or {})
+                          and not known_processes.signals(e.kind, e.detail or {})[0]):
+            e.severity, e.status, e.suggested_action = "info", "allowed", None
+            e.detail = {**(e.detail or {}), "proceso_conocido": known_processes.rule_text(rule)}
+            changed += 1
+    await db.commit()
+    security_events_bus.publish({"event_id": str(event.id)})
+    return {"status": "ok", "rule_id": str(rule.id), "events": changed}
+
+
+@router.get("/known-processes", response_model=list[KnownProcessOut], dependencies=[Depends(get_current_user)])
+async def list_known_processes(db: AsyncSession = Depends(get_db)):
+    names = await _host_names(db)
+    rows = (await db.execute(select(KnownProcess).order_by(KnownProcess.created_at.desc()))).scalars().all()
+    out = []
+    for r in rows:
+        item = KnownProcessOut.model_validate(r)
+        item.host_name = names.get(r.host_id) if r.host_id else None
+        out.append(item)
+    return out
+
+
+@router.delete("/known-processes/{rule_id}", dependencies=[Depends(require_admin)])
+async def delete_known_process(rule_id: str, db: AsyncSession = Depends(get_db)):
+    """Quitar una regla vuelve a alertar ese programa (los eventos ya
+    guardados quedan como estaban)."""
+    rule = (await db.execute(select(KnownProcess).where(KnownProcess.id == rule_id))).scalar_one_or_none()
+    if rule is None:
+        raise HTTPException(status_code=404, detail="Regla no encontrada")
+    await db.delete(rule)
+    await db.commit()
+    return {"status": "ok"}
 
 
 @router.post("/security-events/{event_id}/approve", dependencies=[Depends(require_admin)])
@@ -101,7 +211,14 @@ async def list_blocked_ips(db: AsyncSession = Depends(get_db)):
     result = await db.execute(
         select(BlockedIP).where(BlockedIP.unblocked_at.is_(None)).order_by(BlockedIP.blocked_at.desc())
     )
-    return [BlockedIPOut.model_validate(b) for b in result.scalars().all()]
+    names = await _host_names(db)
+    out = []
+    for b in result.scalars().all():
+        item = BlockedIPOut.model_validate(b)
+        geo = geoip.lookup(b.ip)
+        item.host_name, item.country, item.iso = names.get(b.host_id), geo.country, geo.iso
+        out.append(item)
+    return out
 
 
 @router.post("/blocked-ips/{blocked_id}/unblock", dependencies=[Depends(require_admin)])

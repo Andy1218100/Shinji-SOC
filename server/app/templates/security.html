@@ -3,49 +3,104 @@
 {% block title %}Seguridad · Shinji SOC{% endblock %}
 {% block content %}
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-<link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
-<link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flag-icons@7.2.3/css/flag-icons.min.css" />
 
 <div class="page-header">
   <h1>Seguridad</h1>
-  <p>Eventos detectados, origenes de ataque y bloqueos activos.</p>
+  <p>Ataques en vivo, alertas que esperan tu decision y lo que ya se bloqueo.</p>
 </div>
 
-<section class="panel">
-  <h2>Mapa de origenes de ataque</h2>
-  <div class="stat-grid" id="attack-stats">
-    <div class="stat-tile"><div class="stat-label">Total eventos</div><div class="stat-value">-</div></div>
-    <div class="stat-tile crit"><div class="stat-label">Criticos</div><div class="stat-value">-</div></div>
-    <div class="stat-tile warn"><div class="stat-label">Advertencias</div><div class="stat-value">-</div></div>
-    <div class="stat-tile"><div class="stat-label">Origenes unicos</div><div class="stat-value">-</div></div>
+<section class="panel attack-panel">
+  <div class="attack-head">
+    <h2><span class="live-dot" id="live-dot" title="Conectado en vivo"></span> Ataques en vivo</h2>
+    <div class="live-bar" id="live-bar">
+      <div class="live-counter"><span class="live-label">Ultimo minuto</span><span class="live-value" data-k="last_1m">-</span></div>
+      <div class="live-counter"><span class="live-label">Ultima hora</span><span class="live-value" data-k="last_1h">-</span></div>
+      <div class="live-counter"><span class="live-label">Ultimas 24 h</span><span class="live-value" data-k="last_24h">-</span></div>
+      <div class="live-counter"><span class="live-label">Bloqueados por el WAF (24 h)</span><span class="live-value ok" data-k="blocked_24h">-</span></div>
+      <div class="live-counter"><span class="live-label">IPs distintas (24 h)</span><span class="live-value" data-k="ips_24h">-</span></div>
+    </div>
   </div>
-  <div id="map" style="height: 360px;"></div>
-  <p style="font-size: var(--text-xs); margin-top: var(--space-2);">
-    {% if geoip_configured %}
-    GeoIP configurado. Un evento solo aparece como punto/arco si su IP de origen es publica y
-    geolocalizable (las IP privadas, reservadas o de rango de documentacion -- 192.0.2.0/24,
-    198.51.100.0/24, 203.0.113.0/24 -- nunca tienen ubicacion real, es normal que no aparezcan).
-    {% else %}
-    Sin base GeoIP configurada (MaxMind), los eventos aparecen en la lista pero sin punto en el mapa.
-    {% endif %}
-    Los arcos hacia un host necesitan ademas que ese host tenga una IP publica geolocalizable.
-    Cada marca/arco se borra del mapa a los 10 minutos de detectado (la tabla de eventos de abajo
-    conserva el historial completo, esto es solo la vista "en vivo").
-  </p>
-  <h3 style="margin-top: var(--space-4);">Origenes mas activos</h3>
-  <div id="origins-list" class="origins-list"></div>
+
+  <div class="map-wrap">
+    <div id="map"></div>
+    <div class="map-legend" id="map-legend" aria-label="Servicios atacados en 24 horas"></div>
+  </div>
+  <p class="attack-note" id="attack-note"></p>
+
+  <div class="attack-grid">
+    <div class="attack-card">
+      <h3>IPs que mas atacan <span class="chart-sub">24 h</span></h3>
+      <table class="data rank-table"><thead><tr><th class="num">Intentos</th><th>IP</th><th>Servicios</th></tr></thead>
+        <tbody id="top-ips"><tr><td colspan="3" class="muted">Cargando...</td></tr></tbody></table>
+    </div>
+    <div class="attack-card">
+      <h3>Paises de origen <span class="chart-sub">24 h</span></h3>
+      <table class="data rank-table"><thead><tr><th class="num">Intentos</th><th>Pais</th><th class="num">IPs</th></tr></thead>
+        <tbody id="top-countries"><tr><td colspan="3" class="muted">Cargando...</td></tr></tbody></table>
+    </div>
+  </div>
+
+  <h3 class="feed-title">Intentos en vivo</h3>
+  <div class="feed-wrap">
+    <table class="data feed-table">
+      <colgroup><col style="width:8%"><col style="width:14%"><col style="width:13%"><col style="width:9%">
+        <col style="width:13%"><col style="width:30%"><col style="width:13%"></colgroup>
+      <thead><tr><th>Hora</th><th>IP</th><th>Pais</th><th>Host</th><th>Servicio</th><th>Que intento</th><th>Resultado</th></tr></thead>
+      <tbody id="feed"><tr><td colspan="7" class="muted">Cargando...</td></tr></tbody>
+    </table>
+  </div>
 </section>
 
 <section class="panel">
-  <h2>Eventos de seguridad</h2>
+  <div class="section-head">
+    <h2>Alertas</h2>
+    <div class="range-tab-group" role="tablist" id="event-tabs">
+      <button class="range-tab active" data-tab="pending" role="tab">Esperan tu decision <span data-count="pending"></span></button>
+      <button class="range-tab" data-tab="open" role="tab">Abiertas <span data-count="open"></span></button>
+      <button class="range-tab" data-tab="info" role="tab">Solo historial <span data-count="info"></span></button>
+      <button class="range-tab" data-tab="closed" role="tab">Resueltas <span data-count="closed"></span></button>
+      <button class="range-tab" data-tab="all" role="tab">Todas</button>
+    </div>
+  </div>
+  <p class="section-desc" id="tab-desc"></p>
   <div id="events-wrap">
     <div class="empty-state"><p>Cargando...</p></div>
   </div>
 </section>
 
+{% if user.is_admin %}
+<section class="panel" id="allow-panel" style="display:none; border: 1px solid var(--accent);">
+  <h2>Marcar como proceso conocido</h2>
+  <p id="allow-text"></p>
+  <div class="allow-options">
+    <label class="check-row"><input type="radio" name="allow-scope" value="host" checked /> <span>Solo en este host (<b id="allow-host"></b>)</span></label>
+    <label class="check-row"><input type="radio" name="allow-scope" value="all" /> <span>En todos los hosts</span></label>
+    <label class="check-row" id="allow-user-row"><input type="checkbox" id="allow-user" checked /> <span>Solo si corre con la cuenta <b id="allow-user-name"></b></span></label>
+    <label class="check-row" id="allow-unit-row"><input type="checkbox" id="allow-unit" checked /> <span>Solo si lo lanza el servicio <b id="allow-unit-name"></b></span></label>
+  </div>
+  <p class="allow-help">Sus eventos nuevos quedan como <b>info</b> en el historial, sin notificacion ni analisis de IA. Si aparece una senal de intrusion (un shell, una carpeta temporal, lanzado por el servidor web) se alerta igual. Para confirmar, ingresa el codigo de tu app de autenticacion:</p>
+  <div style="display:flex; gap: var(--space-2); align-items:center; flex-wrap: wrap;">
+    <input type="text" id="allow-mfa" placeholder="Codigo de 6 digitos" style="width: 160px;" autocomplete="one-time-code" />
+    <button class="sm primary" id="allow-confirm" type="button">Marcar como conocido</button>
+    <button class="sm ghost" id="allow-cancel" type="button">Cancelar</button>
+  </div>
+  <p class="login-error" id="allow-error"></p>
+</section>
+{% endif %}
+
 <section class="panel">
   <h2>IPs bloqueadas</h2>
+  <p class="section-desc">Bloqueos de fail2ban que aprobaste desde una alerta. El WAF en modo bloqueo corta peticiones una por una (403) y no aparece aca.</p>
   <div id="blocked-wrap">
+    <div class="empty-state"><p>Cargando...</p></div>
+  </div>
+</section>
+
+<section class="panel">
+  <h2>Procesos conocidos</h2>
+  <p class="section-desc">Programas que normalmente abren puertos o conexiones. Sus eventos quedan en "Solo historial" sin avisar. Se agregan desde una alerta con "Es normal".</p>
+  <div id="known-wrap">
     <div class="empty-state"><p>Cargando...</p></div>
   </div>
 </section>
@@ -60,10 +115,28 @@
 </section>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
-<script src="https://unpkg.com/leaflet-ant-path@1.3.0/dist/leaflet-ant-path.js"></script>
 <script>
-// Nombres legibles de los tipos de evento (ids.KIND_LABELS en el servidor).
+const isAdmin = {{ 'true' if user.is_admin else 'false' }};
+
+// Todo lo que viene de la API se escapa: el resumen de IA sale de un prompt
+// con user-agents y rutas que manda cualquiera desde internet (inyeccion
+// de prompt -> HTML), y la IP/tipo vienen de logs parseados en el host.
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+// Color por servicio atacado (la idea del mapa de T-Pot, paleta propia).
+const SERVICES = {
+  SSH:     { color: '#ff9f43', label: 'SSH', help: 'logins fallidos por SSH' },
+  PROXMOX: { color: '#c56cf0', label: 'Proxmox', help: 'logins fallidos en la web de Proxmox' },
+  WAF:     { color: '#ff4d6d', label: 'WAF', help: 'peticiones que superaron las reglas OWASP CRS' },
+  WEB:     { color: '#4cc9f0', label: 'Web', help: 'rutas que buscan los escaneres (logs de acceso)' },
+};
+const svc = (s) => SERVICES[s] || { color: '#8a94a6', label: s || '?', help: '' };
+const OUTCOMES = {
+  bloqueado: { cls: 'ok', text: 'Bloqueado (403)' },
+  fallido: { cls: 'neutral', text: 'Login fallido' },
+  detectado: { cls: 'warn', text: 'Llego a la app' },
+};
+
 const KIND_LABELS = {
   path_scan: 'Escaneo de rutas web',
   brute_force: 'Flood o fuerza bruta HTTP',
@@ -71,256 +144,493 @@ const KIND_LABELS = {
   ssh_brute_force: 'Fuerza bruta por SSH',
   pve_brute_force: 'Fuerza bruta en la web de Proxmox',
   login_after_failures: 'Login despues de varios fallos',
-  new_listener: 'Puerto nuevo en escucha',
+  new_listener: 'Puerto nuevo abierto',
   service_outbound: 'Salida de una cuenta de servicio',
   malicious_connection: 'Conexion a red maliciosa',
   waf_attack: 'Ataque web (WAF)',
 };
 const kindLabel = (k) => KIND_LABELS[k] || k;
-// Datos del WAF bajo el resumen: los IDs de reglas sirven para escribir
-// exclusiones si es un falso positivo (docs/WAF.md).
+const LOCAL_KINDS = new Set(['new_listener', 'service_outbound', 'malicious_connection', 'process_anomaly']);
+const ALLOW_KINDS = new Set(['new_listener', 'service_outbound']);
+const SEVERITY = { critical: ['crit', 'Critico'], warning: ['warn', 'Advertencia'], info: ['neutral', 'Info'] };
+const ACTION_TEXT = { block_ip: 'Bloquear la IP', kill_process: 'Terminar el proceso' };
+
+function flag(iso) {
+  return /^[A-Za-z]{2}$/.test(iso || '') ? `<span class="fi fi-${esc(iso.toLowerCase())}"></span>` : '<span class="fi-none"></span>';
+}
+const pad = (n) => String(n).padStart(2, '0');
+function hhmmss(iso) { const d = new Date(iso); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; }
+function formatDate(iso) { const d = new Date(iso); return `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`; }
+const fmt = (n) => Number(n || 0).toLocaleString('es');
+
+// ---------------------------------------------------------------- mapa
+const map = L.map('map', { worldCopyJump: true, zoomSnap: 0.5, minZoom: 1.5 }).setView([20, 0], 2);
+L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+  attribution: 'Esri, HERE, Garmin, &copy; OpenStreetMap contributors',
+  maxZoom: 10,
+}).addTo(map);
+const originLayer = L.layerGroup().addTo(map);
+const arcLayer = L.layerGroup().addTo(map);
+const hostLayer = L.layerGroup().addTo(map);
+let hostPoints = {};
+const origins = new Map(); // "lat,lon,servicio" -> { marker, hits, last }
+const ORIGIN_MAX = 300;
+const ORIGIN_TTL_MS = 60 * 60 * 1000;
+
+function drawHosts(hosts) {
+  hostLayer.clearLayers();
+  hostPoints = {};
+  for (const h of hosts) {
+    hostPoints[h.id] = h;
+    L.marker([h.lat, h.lon], {
+      icon: L.divIcon({ className: '', html: '<div class="host-pin"><span></span></div>', iconSize: [22, 22], iconAnchor: [11, 11] }),
+      keyboard: false,
+    }).bindTooltip(`${esc(h.name)} (tu servidor)`).addTo(hostLayer);
+  }
+}
+
+function originRadius(hits) { return Math.min(4 + Math.log2(1 + hits) * 2.2, 18); }
+
+function upsertOrigin(o) {
+  if (o.lat == null || o.lon == null) return;
+  const key = `${o.lat},${o.lon},${o.service}`;
+  const color = svc(o.service).color;
+  let entry = origins.get(key);
+  if (!entry) {
+    if (origins.size >= ORIGIN_MAX) {
+      const oldest = [...origins.entries()].sort((a, b) => a[1].last - b[1].last)[0];
+      originLayer.removeLayer(oldest[1].marker);
+      origins.delete(oldest[0]);
+    }
+    const marker = L.circleMarker([o.lat, o.lon], { radius: 4, color, weight: 2, fillColor: color, fillOpacity: 0.22 });
+    entry = { marker, hits: 0, last: 0, place: '' };
+    marker.addTo(originLayer);
+    origins.set(key, entry);
+  }
+  entry.hits = o.reset ? o.hits : entry.hits + (o.hits || 1);
+  entry.last = Math.max(entry.last, new Date(o.last || Date.now()).getTime());
+  if (o.country) entry.place = o.country;
+  entry.marker.setRadius(originRadius(entry.hits));
+  entry.marker.bindTooltip(`${esc(svc(o.service).label)} · ${fmt(entry.hits)} intentos en la ultima hora${entry.place ? ' · ' + esc(entry.place) : ''}`);
+}
+
+function pruneOrigins() {
+  const cut = Date.now() - ORIGIN_TTL_MS;
+  for (const [key, entry] of origins) {
+    if (entry.last < cut) { originLayer.removeLayer(entry.marker); origins.delete(key); }
+  }
+}
+
+// Curva entre origen y destino, arqueada hacia un lado.
+function curve(a, b, n = 40) {
+  const [lat1, lon1] = a, [lat2, lon2] = b;
+  const dLat = lat2 - lat1, dLon = lon2 - lon1;
+  const dist = Math.hypot(dLat, dLon) || 0.0001;
+  const bow = Math.min(dist * 0.25, 25);
+  const cLat = (lat1 + lat2) / 2 + (-dLon / dist) * bow;
+  const cLon = (lon1 + lon2) / 2 + (dLat / dist) * bow;
+  const pts = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n, m = 1 - t;
+    pts.push([m * m * lat1 + 2 * m * t * cLat + t * t * lat2, m * m * lon1 + 2 * m * t * cLon + t * t * lon2]);
+  }
+  return pts;
+}
+
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function pulseAt(latlng, color, cls) {
+  const m = L.marker(latlng, {
+    icon: L.divIcon({ className: '', html: `<div class="${cls}" style="--c:${color}"></div>`, iconSize: [40, 40], iconAnchor: [20, 20] }),
+    interactive: false, keyboard: false,
+  }).addTo(arcLayer);
+  setTimeout(() => arcLayer.removeLayer(m), 1400);
+}
+
+// Un intento: anillo en el origen, haz que viaja hasta el servidor e
+// impacto. Se borra solo a los ~1,6 s (el punto de origen queda una hora).
+function fireArc(hit) {
+  if (hit.lat == null || hit.lon == null) return;
+  const color = svc(hit.service).color;
+  const dest = hostPoints[hit.host_id];
+  if (reduceMotion || document.hidden) return;
+  pulseAt([hit.lat, hit.lon], color, 'origin-pulse');
+  if (!dest) return;
+  const line = L.polyline(curve([hit.lat, hit.lon], [dest.lat, dest.lon]), {
+    color, weight: 2, opacity: 0.95, interactive: false, className: 'attack-arc',
+  }).addTo(arcLayer);
+  const path = line.getElement();
+  if (path && path.getTotalLength) {
+    const len = path.getTotalLength();
+    path.style.strokeDasharray = `${len}`;
+    path.style.strokeDashoffset = `${len}`;
+    path.getBoundingClientRect();
+    path.style.transition = 'stroke-dashoffset 0.7s ease-in, opacity 0.7s ease 0.7s';
+    path.style.strokeDashoffset = '0';
+    path.style.opacity = '0';
+  }
+  setTimeout(() => pulseAt([dest.lat, dest.lon], color, 'impact-pulse'), 700);
+  setTimeout(() => arcLayer.removeLayer(line), 1500);
+}
+
+// Un lote grande (un escaneo) se reparte en el tiempo y se recorta: el mapa
+// es para ver el ritmo, los numeros exactos estan en los contadores.
+const arcQueue = [];
+const ARC_QUEUE_MAX = 60;
+setInterval(() => {
+  for (let i = 0; i < 3 && arcQueue.length; i++) fireArc(arcQueue.shift());
+}, 120);
+
+// -------------------------------------------------------------- tablas
+let counters = {};
+function renderCounters() {
+  document.querySelectorAll('#live-bar [data-k]').forEach(el => { el.textContent = fmt(counters[el.dataset.k]); });
+}
+
+function renderLegend(services) {
+  const el = document.getElementById('map-legend');
+  el.innerHTML = Object.entries(SERVICES).map(([key, s]) => `
+    <div class="legend-row" title="${esc(s.help)}">
+      <span class="svc-dot" style="--c:${s.color}"></span><span class="legend-name">${esc(s.label)}</span>
+      <span class="legend-count">${fmt(services[key] || 0)}</span>
+    </div>`).join('');
+}
+
+function svcChip(s) {
+  return `<span class="svc-chip" style="--c:${svc(s).color}"><span class="svc-dot"></span>${esc(svc(s).label)}</span>`;
+}
+
+function renderTopIps(rows) {
+  const el = document.getElementById('top-ips');
+  if (!rows.length) { el.innerHTML = '<tr><td colspan="3" class="muted">Sin intentos en las ultimas 24 horas.</td></tr>'; return; }
+  el.innerHTML = rows.map(r => `
+    <tr><td class="num">${fmt(r.hits)}</td>
+      <td><span class="ip-cell">${flag(r.iso)} <span class="mono">${esc(r.ip)}</span></span></td>
+      <td>${(r.services || []).map(svcChip).join(' ')}</td></tr>`).join('');
+}
+
+function renderTopCountries(rows) {
+  const el = document.getElementById('top-countries');
+  if (!rows.length) { el.innerHTML = '<tr><td colspan="3" class="muted">Sin paises todavia (hace falta la base GeoIP).</td></tr>'; return; }
+  el.innerHTML = rows.map(r => `
+    <tr><td class="num">${fmt(r.hits)}</td><td>${flag(r.iso)} ${esc(r.country)}</td><td class="num">${fmt(r.ips)}</td></tr>`).join('');
+}
+
+const FEED_MAX = 40;
+function feedRow(h, fresh) {
+  const o = OUTCOMES[h.outcome] || { cls: 'neutral', text: h.outcome };
+  return `<tr class="${fresh ? 'feed-new' : ''}">
+    <td class="mono">${hhmmss(h.ts)}</td>
+    <td class="mono">${esc(h.ip)}</td>
+    <td>${flag(h.iso)} ${esc(h.country || '-')}</td>
+    <td>${esc(h.host || '-')}</td>
+    <td class="nowrap">${svcChip(h.service)}${h.port ? `<span class="muted"> :${esc(h.port)}</span>` : ''}</td>
+    <td class="feed-info" title="${esc(h.info || '')}">${esc(h.info || '-')}</td>
+    <td><span class="badge ${o.cls}">${esc(o.text)}</span></td></tr>`;
+}
+function renderFeed(rows) {
+  const el = document.getElementById('feed');
+  el.innerHTML = rows.length ? rows.map(h => feedRow(h, false)).join('')
+    : '<tr><td colspan="7" class="muted">Sin intentos todavia. Aparecen aca los logins fallidos, las peticiones que detecta el WAF y las rutas de escaner.</td></tr>';
+}
+function prependFeed(hits) {
+  const el = document.getElementById('feed');
+  if (el.querySelector('td[colspan]')) el.innerHTML = '';
+  el.insertAdjacentHTML('afterbegin', hits.slice(-12).reverse().map(h => feedRow(h, true)).join(''));
+  while (el.rows.length > FEED_MAX) el.deleteRow(-1);
+}
+
+function renderNote(data) {
+  const parts = [];
+  if (!data.geoip) parts.push('Sin base GeoIP: los intentos se cuentan pero no tienen pais ni punto en el mapa (Configuracion, Mapa de ataques).');
+  if (data.geoip && !data.hosts.length) parts.push('Tus servidores no tienen una IP publica que ubicar: indica su ubicacion en Configuracion, Mapa de ataques, para ver los arcos.');
+  parts.push('Cada punto es el origen de intentos de la ultima hora; el tamano crece con la cantidad. Las IPs de Cloudflare o de un tunel no se cuentan.');
+  document.getElementById('attack-note').textContent = parts.join(' ');
+}
+
+async function loadSummary() {
+  let data;
+  try {
+    const res = await fetch('/api/v1/attack-map/summary');
+    if (!res.ok) throw new Error(String(res.status));
+    data = await res.json();
+  } catch (e) { return; }
+  counters = data.stats;
+  renderCounters();
+  renderLegend(data.services || {});
+  renderTopIps(data.top_ips || []);
+  renderTopCountries(data.top_countries || []);
+  drawHosts(data.hosts || []);
+  renderNote(data);
+  for (const o of data.origins || []) upsertOrigin({ ...o, reset: true });
+  pruneOrigins();
+  return data;
+}
+
+function onHits(hits) {
+  for (const k of ['last_1m', 'last_1h', 'last_24h']) counters[k] = (counters[k] || 0) + hits.length;
+  counters.blocked_24h = (counters.blocked_24h || 0) + hits.filter(h => h.outcome === 'bloqueado').length;
+  renderCounters();
+  prependFeed(hits);
+  for (const h of hits) {
+    upsertOrigin({ lat: h.lat, lon: h.lon, service: h.service, hits: 1, last: h.ts, country: h.country });
+    if (arcQueue.length < ARC_QUEUE_MAX) arcQueue.push(h);
+  }
+}
+
+function connectHits() {
+  const dot = document.getElementById('live-dot');
+  const stream = new EventSource('/api/v1/attack-map/stream');
+  stream.onopen = () => dot.classList.add('on');
+  stream.onerror = () => dot.classList.remove('on');
+  stream.onmessage = (msg) => {
+    try { const data = JSON.parse(msg.data); if (data.hits && data.hits.length) onHits(data.hits); } catch (e) { /* lote malformado */ }
+  };
+}
+
+// ------------------------------------------------------------- alertas
+let events = [];
+let currentTab = 'pending';
+const TAB_DESC = {
+  pending: 'Alertas con una accion disponible (bloquear la IP o terminar el proceso) que todavia nadie aprobo ni descarto.',
+  open: 'Todo lo abierto, tenga o no una accion automatica.',
+  info: 'Procesos conocidos y eventos informativos: quedan registrados, sin notificacion.',
+  closed: 'Alertas aprobadas (con el resultado del agente) o descartadas.',
+  all: 'Los ultimos 500 eventos.',
+};
+const inTab = {
+  pending: (e) => e.status === 'open' && e.suggested_action,
+  open: (e) => e.status === 'open',
+  info: (e) => e.status === 'allowed' || e.severity === 'info',
+  closed: (e) => e.status === 'approved' || e.status === 'dismissed',
+  all: () => true,
+};
+
+function statusInfo(ev) {
+  if (ev.status === 'allowed') return ['neutral', 'Proceso conocido: solo historial'];
+  if (ev.status === 'dismissed') return ['neutral', 'Descartada'];
+  if (ev.status === 'approved') {
+    const done = ev.suggested_action === 'block_ip' ? `IP bloqueada en ${ev.host_name || 'el host'}` : 'Proceso terminado';
+    if (ev.command_status === 'done') return ['ok', done];
+    if (ev.command_status === 'failed') return ['crit', `El agente no pudo: ${ev.command_result || 'sin detalle'}`];
+    return ['warn', 'Aprobada: esperando al agente'];
+  }
+  if (ev.suggested_action) return [SEVERITY[ev.severity]?.[0] || 'warn', 'Espera tu decision'];
+  return ['neutral', 'Abierta: solo aviso, sin accion automatica'];
+}
+
+function originCell(ev) {
+  const d = ev.detail || {};
+  if (LOCAL_KINDS.has(ev.kind) && ev.kind !== 'malicious_connection' && ev.kind !== 'service_outbound') {
+    const what = ev.kind === 'new_listener' ? `${esc(d.proto || '')}/${esc(d.port ?? '')}` : '';
+    return `<span class="badge neutral">Local</span> ${what}`;
+  }
+  const ip = String(ev.source_ip || '');
+  if (ip.startsWith('local:')) return '<span class="badge neutral">Local</span>';
+  const place = [ev.geo_city, ev.geo_country].filter(Boolean).join(', ');
+  return `<span class="ip-cell">${flag(ev.geo_iso)} <span class="mono">${esc(ip || '-')}</span></span>`
+    + (place ? `<div class="muted small">${esc(place)}</div>` : '')
+    + (ev.kind === 'service_outbound' || ev.kind === 'malicious_connection' ? `<div class="muted small">destino, puerto ${esc(d.remote_port)}</div>` : '');
+}
+
 function wafFacts(ev) {
   if (ev.kind !== 'waf_attack' || !ev.detail) return '';
   const d = ev.detail;
   const rules = Object.keys(d.rule_counts || {}).join(', ');
-  return `<div style="color: var(--text-muted); font-size: var(--text-xs); margin-top: 4px;">`
-    + `${esc(d.hits)} peticiones, ${esc(d.blocked || 0)} bloqueadas`
+  return `<div class="facts">${esc(d.hits)} peticiones, ${esc(d.blocked || 0)} bloqueadas por el WAF`
+    + ((d.attack_types || []).length ? ` · ${esc(d.attack_types.join(', '))}` : '')
     + (rules ? ` · reglas ${esc(rules)}` : '')
-    + (d.sample_uri ? ` · ejemplo: <code>${esc(String(d.sample_uri).slice(0, 120))}</code>` : '')
+    + (d.sample_uri ? `<div>ejemplo: <code>${esc(String(d.sample_uri).slice(0, 120))}</code></div>` : '')
     + `</div>`;
 }
-const severityClass = { critical: 'crit', warning: 'warn', info: 'ok' };
-// Todo lo que viene de la API se escapa: el resumen de IA sale de un prompt
-// con user-agents y rutas que manda cualquiera desde internet (inyeccion
-// de prompt -> HTML), y la IP/tipo vienen de logs parseados en el host.
-// Marca de la auditoria externa (Claude via el servidor MCP).
+
+function whoFacts(ev) {
+  const d = ev.detail || {};
+  let out = '';
+  if (d.quien) out += `<div class="who">${esc(d.quien)}</div>`;
+  else if (ev.kind === 'process_anomaly') out += `<div class="who">Cuenta ${esc(d.user)}: <code>${esc(String(d.cmdline || '').slice(0, 160))}</code>, lanzado por <code>${esc(String(d.parent_cmdline || '?').slice(0, 120))}</code></div>`;
+  const sig = d.senales || {};
+  const chips = [...(sig.intrusion || []).map(s => `<span class="signal bad">${esc(s)}</span>`),
+                 ...(sig.legitimo || []).map(s => `<span class="signal good">${esc(s)}</span>`)];
+  if (chips.length) out += `<div class="signals">${chips.join('')}</div>`;
+  if (d.proceso_conocido) out += `<div class="facts">Regla de proceso conocido: ${esc(d.proceso_conocido)}</div>`;
+  if (d.ip_de_proxy || d.detras_de_proxy) out += '<div class="facts">La IP es de Cloudflare o de un tunel, no del atacante: no se puede bloquear.</div>';
+  return out;
+}
+
 function auditBadge(x) {
   const note = x.audit_note ? ` title="${esc(x.audit_note)}"` : '';
-  if (x.ai_source === 'claude') return `<div><span class="badge ok"${note}>corregido por Claude</span></div>`;
-  if (x.audited_at) return `<div><span class="badge neutral"${note}>revisado por Claude</span></div>`;
+  if (x.ai_source === 'claude') return ` <span class="badge ok"${note}>corregido por Claude</span>`;
+  if (x.audited_at) return ` <span class="badge neutral"${note}>revisado por Claude</span>`;
   return '';
 }
-function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
-const MAP_VISIBLE_WINDOW_MS = 10 * 60 * 1000; // la marca/arco de un evento se borra del mapa a los 10 min
 
-function isRecent(ev) {
-  return Date.now() - new Date(ev.created_at).getTime() <= MAP_VISIBLE_WINDOW_MS;
+function aiCell(ev) {
+  if (ev.status === 'allowed') return '<span class="muted">Proceso conocido: no se analiza.</span>';
+  if (!ev.ai_summary) return '<span class="muted">Sin analisis de la IA todavia.</span>';
+  return `${esc(ev.ai_summary)}${auditBadge(ev)}`;
 }
 
-const map = L.map('map').setView([20, 0], 2);
-L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
-  attribution: 'Esri, HERE, Garmin, &copy; OpenStreetMap contributors, and the GIS user community',
-  maxZoom: 16,
-}).addTo(map);
-
-const clusterGroup = L.markerClusterGroup({
-  iconCreateFunction: (cluster) => L.divIcon({
-    html: `<div class="cluster-icon" style="width:36px;height:36px;">${cluster.getChildCount()}</div>`,
-    className: '',
-    iconSize: [36, 36],
-  }),
-});
-map.addLayer(clusterGroup);
-
-const arcGroup = L.layerGroup().addTo(map);
-const hostMarkerGroup = L.layerGroup().addTo(map);
-let hostGeoById = {};
-
-async function loadHostMarkers() {
-  try {
-    const res = await fetch('/api/v1/hosts');
-    if (!res.ok) throw new Error(String(res.status));
-    const hosts = await res.json();
-    hostGeoById = {};
-    hostMarkerGroup.clearLayers();
-    for (const h of hosts) {
-      if (h.geo_lat == null || h.geo_lon == null) continue;
-      hostGeoById[h.id] = { lat: h.geo_lat, lon: h.geo_lon, name: h.name };
-      L.circleMarker([h.geo_lat, h.geo_lon], {
-        radius: 8,
-        color: '#4f8cff',
-        weight: 2,
-        fillColor: '#0b1220',
-        fillOpacity: 1,
-      }).bindPopup(`${h.name} (tu host)`).addTo(hostMarkerGroup);
-    }
-  } catch (e) { /* sin hosts geolocalizables todavia */ }
+function canAllow(ev) {
+  const sig = (ev.detail || {}).senales || {};
+  return isAdmin && ALLOW_KINDS.has(ev.kind) && ev.status !== 'allowed' && !(sig.intrusion || []).length;
 }
 
-// Curva bezier entre origen y destino (en vez de linea recta), arqueada
-// hacia un lado como un "salto" -- look clasico de mapa de ataques.
-function curvedLatLngs(start, end, segments = 60) {
-  const [lat1, lon1] = start;
-  const [lat2, lon2] = end;
-  const dLat = lat2 - lat1;
-  const dLon = lon2 - lon1;
-  const dist = Math.sqrt(dLat * dLat + dLon * dLon) || 0.0001;
-  const bow = dist * 0.22;
-  const ctrlLat = (lat1 + lat2) / 2 + (-dLon / dist) * bow;
-  const ctrlLon = (lon1 + lon2) / 2 + (dLat / dist) * bow;
+function actionsCell(ev) {
+  if (!isAdmin) return '';
+  const btns = [];
+  if (ev.status === 'open' && ev.suggested_action) btns.push(`<button class="sm primary" data-approve="${esc(ev.id)}">${esc(ACTION_TEXT[ev.suggested_action] || ev.suggested_action)}</button>`);
+  if (canAllow(ev)) btns.push(`<button class="sm" data-allow="${esc(ev.id)}" title="Este programa normalmente abre puertos: sus eventos quedan como info, sin avisar">Es normal</button>`);
+  if (ev.status === 'open') btns.push(`<button class="sm ghost" data-dismiss="${esc(ev.id)}">Descartar</button>`);
+  return btns.length ? `<div class="row-actions">${btns.join('')}</div>` : '';
+}
 
-  const points = [];
-  for (let i = 0; i <= segments; i++) {
-    const t = i / segments;
-    const mt = 1 - t;
-    points.push([
-      mt * mt * lat1 + 2 * mt * t * ctrlLat + t * t * lat2,
-      mt * mt * lon1 + 2 * mt * t * ctrlLon + t * t * lon2,
-    ]);
+function renderEvents() {
+  const wrap = document.getElementById('events-wrap');
+  for (const tab of Object.keys(inTab)) {
+    const el = document.querySelector(`[data-count="${tab}"]`);
+    if (el) { const n = events.filter(inTab[tab]).length; el.textContent = n ? `(${n})` : ''; }
   }
-  return points;
-}
-
-function updateArcs(events) {
-  arcGroup.clearLayers();
-  for (const ev of events) {
-    const dest = hostGeoById[ev.host_id];
-    if (!(ev.geo_lat && ev.geo_lon && dest)) continue;
-    const color = ev.severity === 'critical' ? '#e5595c' : '#e0a030';
-    const curve = curvedLatLngs([ev.geo_lat, ev.geo_lon], [dest.lat, dest.lon]);
-
-    // Resplandor de fondo (linea ancha, difuminada con CSS) + el haz
-    // animado encima, mas fino y brillante -- simula luz viajando.
-    L.polyline(curve, {
-      color,
-      weight: 6,
-      opacity: 0.25,
-      className: 'arc-glow',
-    }).addTo(arcGroup);
-
-    L.polyline.antPath(curve, {
-      color,
-      pulseColor: '#ffffff',
-      delay: 700,
-      dashArray: [10, 34],
-      weight: 2.5,
-      opacity: 0.9,
-    }).addTo(arcGroup);
-  }
-}
-
-function formatDate(iso) {
-  const d = new Date(iso);
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-function updateStats(events) {
-  const tiles = document.querySelectorAll('#attack-stats .stat-value');
-  const critical = events.filter(e => e.severity === 'critical').length;
-  const warning = events.filter(e => e.severity === 'warning').length;
-  const uniqueOrigins = new Set(events.map(e => e.source_ip).filter(Boolean)).size;
-  tiles[0].textContent = events.length;
-  tiles[1].textContent = critical;
-  tiles[2].textContent = warning;
-  tiles[3].textContent = uniqueOrigins;
-}
-
-function updateOrigins(events) {
-  const el = document.getElementById('origins-list');
-  const counts = new Map();
-  for (const ev of events) {
-    if (!ev.source_ip || ev.source_ip.startsWith('local:')) continue;
-    const key = ev.source_ip;
-    const entry = counts.get(key) || { count: 0, geo: null };
-    entry.count += 1;
-    if (ev.geo_country) entry.geo = `${ev.geo_city || ''} ${ev.geo_country}`.trim();
-    counts.set(key, entry);
-  }
-
-  const top = [...counts.entries()].sort((a, b) => b[1].count - a[1].count).slice(0, 5);
-
-  if (top.length === 0) {
-    el.innerHTML = `<p style="color: var(--text-muted); font-size: var(--text-sm);">Sin origenes externos todavia.</p>`;
+  document.getElementById('tab-desc').textContent = TAB_DESC[currentTab];
+  const rows = events.filter(inTab[currentTab]);
+  if (!rows.length) {
+    wrap.innerHTML = `<div class="empty-state"><p>${currentTab === 'pending' ? 'Nada espera tu decision.' : 'Sin eventos en esta vista.'}</p></div>`;
     return;
   }
-
-  el.innerHTML = top.map(([ip, entry], i) => `
-    <div class="origins-row">
-      <span class="origins-rank">${i + 1}</span>
-      <span class="origins-ip">${esc(ip)}</span>
-      ${entry.geo ? `<span class="origins-geo">${esc(entry.geo)}</span>` : ''}
-      <span class="origins-count">${entry.count}</span>
-    </div>`).join('');
+  wrap.innerHTML = `
+    <table class="data events-table">
+      <colgroup><col style="width:8%"><col style="width:9%"><col style="width:14%"><col style="width:13%">
+        <col style="width:31%"><col style="width:13%"><col style="width:12%"></colgroup>
+      <thead><tr><th>Cuando</th><th>Host</th><th>Que paso</th><th>Origen</th><th>Quien y analisis de la IA</th><th>Estado</th><th></th></tr></thead>
+      <tbody>${rows.map(ev => {
+        const [sevCls, sevText] = SEVERITY[ev.severity] || ['warn', ev.severity];
+        const [stCls, stText] = statusInfo(ev);
+        return `<tr>
+          <td>${formatDate(ev.created_at)}</td>
+          <td>${esc(ev.host_name || '-')}</td>
+          <td><div>${esc(kindLabel(ev.kind))}</div><span class="badge ${sevCls}">${esc(sevText)}</span></td>
+          <td>${originCell(ev)}</td>
+          <td>${whoFacts(ev)}${wafFacts(ev)}<div class="ai-text">${aiCell(ev)}</div></td>
+          <td><span class="badge ${stCls} status-badge">${esc(stText)}</span></td>
+          <td>${actionsCell(ev)}</td></tr>`;
+      }).join('')}</tbody>
+    </table>`;
+  wrap.querySelectorAll('[data-approve]').forEach(b => b.addEventListener('click', () => approve(b.dataset.approve)));
+  wrap.querySelectorAll('[data-dismiss]').forEach(b => b.addEventListener('click', () => dismiss(b.dataset.dismiss)));
+  wrap.querySelectorAll('[data-allow]').forEach(b => b.addEventListener('click', () => openAllow(b.dataset.allow)));
 }
 
 async function loadEvents() {
-  const wrap = document.getElementById('events-wrap');
-  let events;
   try {
     const res = await fetch('/api/v1/security-events');
     if (!res.ok) throw new Error(String(res.status));
     events = await res.json();
   } catch (e) {
-    wrap.innerHTML = `<div class="empty-state"><p>No se pudo cargar los eventos. Revisa que el servidor este corriendo.</p></div>`;
+    document.getElementById('events-wrap').innerHTML = '<div class="empty-state"><p>No se pudo cargar los eventos. Revisa que el servidor este corriendo.</p></div>';
     return;
   }
+  renderEvents();
+}
 
-  const recentEvents = events.filter(isRecent);
+document.querySelectorAll('#event-tabs [data-tab]').forEach(btn => btn.addEventListener('click', () => {
+  currentTab = btn.dataset.tab;
+  document.querySelectorAll('#event-tabs [data-tab]').forEach(b => b.classList.toggle('active', b === btn));
+  renderEvents();
+}));
 
-  updateStats(events);
-  updateOrigins(events);
-  updateArcs(recentEvents);
-  clusterGroup.clearLayers();
+async function approve(id) {
+  const res = await adminAction(`/api/v1/security-events/${encodeURIComponent(id)}/approve`);
+  if (res) { toast('Aprobado: el agente lo aplica en unos segundos.', 'success'); loadEvents(); loadBlocked(); }
+}
+async function dismiss(id) {
+  const res = await adminAction(`/api/v1/security-events/${encodeURIComponent(id)}/dismiss`);
+  if (res) { toast('Alerta descartada.', 'success'); loadEvents(); }
+}
 
-  if (events.length === 0) {
-    wrap.innerHTML = `
-      <div class="empty-state">
-        <p>Sin eventos de seguridad todavia.</p>
-      </div>`;
-    return;
-  }
+// ------------------------------------------------- proceso conocido
+let allowEvent = null;
+function openAllow(id) {
+  const ev = events.find(e => e.id === id);
+  if (!ev) return;
+  allowEvent = ev;
+  const d = ev.detail || {};
+  const ctx = d.context || {};
+  const name = d.process || String(ctx.program || d.cmdline || '').split(' ')[0].split('/').pop() || '?';
+  const what = ev.kind === 'new_listener' ? 'abre puertos' : 'abre conexiones salientes';
+  document.getElementById('allow-text').innerHTML =
+    `Vas a indicar que <b>${esc(name)}</b> normalmente ${what}. ${d.quien ? esc(d.quien) : ''}`;
+  document.getElementById('allow-host').textContent = ev.host_name || 'este host';
+  document.getElementById('allow-user-name').textContent = d.user || '';
+  document.getElementById('allow-user-row').style.display = d.user ? '' : 'none';
+  document.getElementById('allow-unit-name').textContent = ctx.unit || '';
+  document.getElementById('allow-unit-row').style.display = ctx.unit ? '' : 'none';
+  document.getElementById('allow-error').textContent = '';
+  document.getElementById('allow-mfa').value = '';
+  const panel = document.getElementById('allow-panel');
+  panel.style.display = 'block';
+  panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  document.getElementById('allow-mfa').focus({ preventScroll: true });
+}
 
-  for (const ev of recentEvents) {
-    if (!(ev.geo_lat && ev.geo_lon)) continue;
-    const sev = severityClass[ev.severity] || 'warn';
-    const marker = L.circleMarker([ev.geo_lat, ev.geo_lon], {
-      radius: 7,
-      color: sev === 'crit' ? '#e5595c' : '#e0a030',
-      fillOpacity: 0.6,
-    }).bindPopup(`${esc(ev.source_ip)}<br>${esc(kindLabel(ev.kind))}`);
-    clusterGroup.addLayer(marker);
-  }
-
-  const rows = events.map(ev => {
-    const sev = severityClass[ev.severity] || 'warn';
-    const geo = ev.geo_country ? ` (${ev.geo_city || ''} ${ev.geo_country})` : '';
-    const canAct = ev.status === 'open' && ev.suggested_action;
-    const actions = canAct ? `
-      <div class="row-actions">
-        <button class="sm primary" data-approve="${esc(ev.id)}">Aprobar ${esc(ev.suggested_action)}</button>
-        <button class="sm ghost" data-dismiss="${esc(ev.id)}">Descartar</button>
-      </div>` : `<span style="color: var(--text-muted); font-size: var(--text-xs);">${esc(ev.status)}</span>`;
-
-    return `
-      <tr>
-        <td>${formatDate(ev.created_at)}</td>
-        <td>${esc(kindLabel(ev.kind))}</td>
-        <td><span class="badge ${sev}">${esc(ev.severity)}</span></td>
-        <td>${esc(ev.source_ip || '-')}${esc(geo)}</td>
-        <td>${ev.ai_summary ? esc(ev.ai_summary) : '<span style="color:var(--text-muted)">pendiente</span>'}${wafFacts(ev)}${auditBadge(ev)}</td>
-        <td>${actions}</td>
-      </tr>`;
-  }).join('');
-
-  wrap.innerHTML = `
-    <table class="data events-table">
-      <colgroup>
-        <col style="width:9%"><col style="width:11%"><col style="width:9%">
-        <col style="width:14%"><col style="width:44%"><col style="width:13%">
-      </colgroup>
-      <thead><tr><th>Cuando</th><th>Tipo</th><th>Severidad</th><th>Origen</th><th>Detalle / IA</th><th></th></tr></thead>
-      <tbody>${rows}</tbody>
-    </table>`;
-
-  wrap.querySelectorAll('[data-approve]').forEach(btn => {
-    btn.addEventListener('click', () => approve(btn.dataset.approve));
+if (isAdmin) {
+  document.getElementById('allow-cancel').addEventListener('click', () => {
+    document.getElementById('allow-panel').style.display = 'none';
+    allowEvent = null;
   });
-  wrap.querySelectorAll('[data-dismiss]').forEach(btn => {
-    btn.addEventListener('click', () => dismiss(btn.dataset.dismiss));
+  document.getElementById('allow-confirm').addEventListener('click', async () => {
+    const errorEl = document.getElementById('allow-error');
+    const code = document.getElementById('allow-mfa').value.trim();
+    errorEl.textContent = '';
+    if (!allowEvent) return;
+    if (!code) { errorEl.textContent = 'Ingresa el codigo de tu app de autenticacion.'; return; }
+    const body = {
+      mfa_code: code,
+      scope: document.querySelector('input[name="allow-scope"]:checked').value,
+      match_user: document.getElementById('allow-user').checked,
+      match_unit: document.getElementById('allow-unit').checked,
+    };
+    const res = await fetch(`/api/v1/security-events/${encodeURIComponent(allowEvent.id)}/allow`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    let data = {};
+    try { data = await res.json(); } catch (e) { /* sin cuerpo */ }
+    if (!res.ok) { errorEl.textContent = data.detail || `Error HTTP ${res.status}`; return; }
+    document.getElementById('allow-panel').style.display = 'none';
+    allowEvent = null;
+    toast(`Proceso marcado como conocido (${data.events} evento${data.events === 1 ? '' : 's'} pasaron a info).`, 'success');
+    loadEvents();
+    loadKnown();
   });
 }
 
+async function loadKnown() {
+  const wrap = document.getElementById('known-wrap');
+  let rows;
+  try {
+    const res = await fetch('/api/v1/known-processes');
+    if (!res.ok) throw new Error(String(res.status));
+    rows = await res.json();
+  } catch (e) { wrap.innerHTML = '<div class="empty-state"><p>No se pudo cargar la lista.</p></div>'; return; }
+  if (!rows.length) { wrap.innerHTML = '<div class="empty-state"><p>Sin procesos conocidos.</p></div>'; return; }
+  wrap.innerHTML = `
+    <table class="data">
+      <thead><tr><th>Programa</th><th>Que</th><th>Cuenta</th><th>Servicio de systemd</th><th>Host</th><th>Agregado</th><th></th></tr></thead>
+      <tbody>${rows.map(r => `<tr>
+        <td class="mono">${esc(r.process)}</td>
+        <td>${r.kind === 'new_listener' ? 'Abre puertos' : 'Conexiones salientes'}</td>
+        <td>${esc(r.user || 'cualquiera')}</td>
+        <td>${esc(r.unit || 'cualquiera')}</td>
+        <td>${esc(r.host_name || 'Todos')}</td>
+        <td>${formatDate(r.created_at)}${r.created_by ? ` por ${esc(r.created_by)}` : ''}</td>
+        <td>${isAdmin ? `<button class="sm ghost" data-unknown="${esc(r.id)}">Quitar</button>` : ''}</td></tr>`).join('')}</tbody>
+    </table>`;
+  wrap.querySelectorAll('[data-unknown]').forEach(b => b.addEventListener('click', async () => {
+    const res = await adminAction(`/api/v1/known-processes/${encodeURIComponent(b.dataset.unknown)}`, 'DELETE');
+    if (res) { toast('Regla quitada: ese programa vuelve a alertar.', 'success'); loadKnown(); }
+  }));
+}
+
+// ---------------------------------------------------------- bloqueos
 async function loadBlocked() {
   const wrap = document.getElementById('blocked-wrap');
   let rows;
@@ -328,60 +638,37 @@ async function loadBlocked() {
     const res = await fetch('/api/v1/blocked-ips');
     if (!res.ok) throw new Error(String(res.status));
     rows = await res.json();
-  } catch (e) {
-    wrap.innerHTML = `<div class="empty-state"><p>No se pudo cargar las IPs bloqueadas.</p></div>`;
-    return;
-  }
-
-  if (rows.length === 0) {
-    wrap.innerHTML = `<div class="empty-state"><p>Sin IPs bloqueadas.</p></div>`;
-    return;
-  }
-
-  const body = rows.map(b => `
-    <tr>
-      <td>${esc(b.ip)}</td>
-      <td>${formatDate(b.blocked_at)}</td>
-      <td>${esc(b.reason || '-')}</td>
-      <td><button class="sm ghost" data-unblock="${esc(b.id)}">Desbloquear</button></td>
-    </tr>`).join('');
-
+  } catch (e) { wrap.innerHTML = '<div class="empty-state"><p>No se pudo cargar las IPs bloqueadas.</p></div>'; return; }
+  if (!rows.length) { wrap.innerHTML = '<div class="empty-state"><p>Sin IPs bloqueadas.</p></div>'; return; }
   wrap.innerHTML = `
     <table class="data">
-      <thead><tr><th>IP</th><th>Desde</th><th>Motivo</th><th></th></tr></thead>
-      <tbody>${body}</tbody>
+      <thead><tr><th>IP</th><th>Pais</th><th>Host</th><th>Desde</th><th>Motivo</th><th></th></tr></thead>
+      <tbody>${rows.map(b => `<tr>
+        <td class="mono">${esc(b.ip)}</td>
+        <td>${flag(b.iso)} ${esc(b.country || '-')}</td>
+        <td>${esc(b.host_name || '-')}</td>
+        <td>${formatDate(b.blocked_at)}</td>
+        <td>${esc(b.reason || '-')}</td>
+        <td>${isAdmin ? `<button class="sm ghost" data-unblock="${esc(b.id)}">Desbloquear</button>` : ''}</td></tr>`).join('')}</tbody>
     </table>`;
-
-  wrap.querySelectorAll('[data-unblock]').forEach(btn => {
-    btn.addEventListener('click', () => unblock(btn.dataset.unblock));
-  });
+  wrap.querySelectorAll('[data-unblock]').forEach(b => b.addEventListener('click', async () => {
+    const res = await adminAction(`/api/v1/blocked-ips/${encodeURIComponent(b.dataset.unblock)}/unblock`);
+    if (res) { toast('Desbloqueo enviado al agente.', 'success'); loadBlocked(); }
+  }));
 }
 
-async function approve(id) {
-  const res = await adminAction(`/api/v1/security-events/${id}/approve`);
-  if (res) { toast('Accion aprobada y encolada para el agente.', 'success'); loadEvents(); }
-}
-async function dismiss(id) {
-  const res = await adminAction(`/api/v1/security-events/${id}/dismiss`);
-  if (res) { toast('Evento descartado.', 'success'); loadEvents(); }
-}
-async function unblock(id) {
-  const res = await adminAction(`/api/v1/blocked-ips/${id}/unblock`);
-  if (res) { toast('Desbloqueo encolado.', 'success'); loadBlocked(); }
-}
-
-async function init() {
-  await loadHostMarkers();
-  await loadEvents();
+// ------------------------------------------------------------- inicio
+(async () => {
+  const data = await loadSummary();
+  renderFeed((data && data.recent) || []);
+  connectHits();
+  loadEvents();
   loadBlocked();
-}
-init();
-
-setInterval(loadBlocked, 15000);
-// Tambien sirve para que las marcas/arcos del mapa se borren solas al
-// pasar los 10 min, aunque no llegue ningun evento nuevo por SSE.
+  loadKnown();
+})();
+setInterval(loadSummary, 20000);
+setInterval(loadBlocked, 30000);
 setInterval(loadEvents, 30000);
-
 const eventStream = new EventSource('/api/v1/security-events/stream');
 eventStream.onmessage = () => loadEvents();
 
@@ -389,10 +676,7 @@ document.getElementById('ask-form').addEventListener('submit', async (event) => 
   event.preventDefault();
   const question = document.getElementById('question').value.trim();
   const answerEl = document.getElementById('ai-answer');
-  if (!question) {
-    toast('Escribe una pregunta primero.', 'error');
-    return;
-  }
+  if (!question) { toast('Escribe una pregunta primero.', 'error'); return; }
   answerEl.textContent = 'Pensando...';
   const res = await fetch('/api/v1/ai/ask', {
     method: 'POST',

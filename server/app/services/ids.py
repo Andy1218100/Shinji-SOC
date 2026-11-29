@@ -18,7 +18,7 @@ from app.models.host import Host
 from app.core.db import SessionLocal
 from app.models.security import AuthAttempt, IngestedRequest, SecurityEvent
 from app.schemas.logs import AuthEventIn, LogEntryIn, WafBatchIn, WafEntryIn
-from app.services import ai, audit, geoip, netlists, notify
+from app.services import ai, attack_map, audit, geoip, known_processes, netlists, notify
 from app.services.event_bus import security_events_bus
 
 logger = logging.getLogger("ids")
@@ -43,6 +43,12 @@ KIND_LABELS = {
     "waf_attack": "ataque web detectado por el WAF",
 }
 ACTION_LABELS = {"block_ip": "bloquear la IP", "kill_process": "terminar el proceso"}
+# Eventos de un proceso del propio host: la notificacion sale despues del
+# analisis de la IA (con quien lo hizo y la recomendacion), no antes.
+LOCAL_KINDS = {"new_listener", "service_outbound", "malicious_connection", "process_anomaly"}
+# Si la IA tarda mas que esto, se avisa igual sin su recomendacion.
+NOTIFY_AFTER_AI_SECONDS = 240
+_IPV4_TEXT = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 
 
 def is_suspicious_path(path: str) -> bool:
@@ -100,6 +106,16 @@ def _process_signals(cmdline: str, parent: str) -> str:
     return text or " No hay senales claras en ningun sentido."
 
 
+def _signals_text(detail: dict) -> str:
+    sig = detail.get("senales") or {}
+    text = ""
+    if sig.get("intrusion"):
+        text += " Senales de intrusion: " + "; ".join(sig["intrusion"]) + "."
+    if sig.get("legitimo"):
+        text += " Senales de proceso legitimo: " + "; ".join(sig["legitimo"]) + "."
+    return text or " No hay senales claras en ningun sentido."
+
+
 def build_event_prompt(host: Host, kind: str, source_ip: str, detail: dict, suggested_action: str | None,
                        rules_suffix: str = "") -> str:
     """Describe que regla disparo el detector, sin dar por hecho que hay un
@@ -140,18 +156,21 @@ def build_event_prompt(host: Host, kind: str, source_ip: str, detail: dict, sugg
             f"En el host '{host.name}' empezo a escuchar un puerto que antes no estaba abierto: "
             f"{detail.get('proto')}/{detail.get('port')} en la direccion {_quoted(detail.get('address'), 64)}, "
             f"del proceso {_quoted(detail.get('cmdline') or detail.get('process'))} de la cuenta "
-            f"{_quoted(detail.get('user'), 64)}. Puede ser un servicio instalado o reiniciado a proposito, o una "
-            "puerta trasera (bind shell) abierta por un intruso; un shell o un interprete escuchando un puerto es "
-            "muy sospechoso. Escuchar solo en 127.0.0.1 o ::1 lo deja accesible solo desde el propio host."
+            f"{_quoted(detail.get('user'), 64)}. Quien lo abrio: {_quoted(detail.get('quien'), 400)}. "
+            "Puede ser un servicio instalado o reiniciado a proposito, o una puerta trasera (bind shell) abierta "
+            "por un intruso. Escuchar solo en 127.0.0.1 o ::1 lo deja accesible solo desde el propio host."
+            + _signals_text(detail)
         )
     elif kind == "service_outbound":
         facts = (
             f"En el host '{host.name}', la cuenta de servicio {_quoted(detail.get('user'), 64)} abrio una conexion "
             f"saliente a {source_ip}, puerto {detail.get('remote_port')}, desde el proceso "
-            f"{_quoted(detail.get('cmdline') or detail.get('process'))}. Las cuentas de servicio (como la de un "
-            "servidor web) rara vez inician conexiones a puertos poco comunes: es la forma tipica de una reverse "
-            "shell despues de explotar una web, aunque tambien puede ser una integracion legitima (una API, una "
-            "base de datos remota, una actualizacion)."
+            f"{_quoted(detail.get('cmdline') or detail.get('process'))}. Quien la abrio: "
+            f"{_quoted(detail.get('quien'), 400)}. Las cuentas de servicio (como la de un servidor web) rara vez "
+            "inician conexiones a puertos poco comunes: es la forma tipica de una reverse shell despues de "
+            "explotar una web, aunque tambien puede ser una integracion legitima (una API, una base de datos "
+            "remota, una actualizacion)."
+            + _signals_text(detail)
         )
     elif kind == "malicious_connection":
         facts = (
@@ -242,8 +261,15 @@ async def create_event(
     detail: dict,
     severity: str = "warning",
     suggested_action: str | None = "block_ip",
+    known_rule=None,
 ) -> SecurityEvent:
+    """known_rule: regla de proceso conocido (known_processes.py) que cubre el
+    evento. Queda como "info" en el historial: sin notificacion ni IA."""
     detail = dict(detail)
+    status = "open"
+    if known_rule is not None:
+        severity, status, suggested_action = "info", "allowed", None
+        detail["proceso_conocido"] = known_processes.rule_text(known_rule)
     # Bloquear la IP de Cloudflare o de un tunel no frena al atacante y corta
     # trafico legitimo: el evento queda, sin la accion.
     if suggested_action == "block_ip" and netlists.is_proxy(source_ip):
@@ -260,7 +286,9 @@ async def create_event(
         source_ip=source_ip,
         detail=detail,
         suggested_action=suggested_action,
+        status=status,
         geo_country=geo.country,
+        geo_iso=geo.iso,
         geo_city=geo.city,
         geo_lat=geo.lat,
         geo_lon=geo.lon,
@@ -269,23 +297,48 @@ async def create_event(
     await session.commit()
     await session.refresh(event)
     security_events_bus.publish({"event_id": str(event.id)})
+    if known_rule is not None:
+        return event
 
-    notify.notify_later(
-        f"sec|{host.id}|{kind}", severity,
-        f"Shinji SOC · {severity.upper()} · {host.name}: {KIND_LABELS.get(kind, kind)}",
-        f"{KIND_LABELS.get(kind, kind)} en {host.name}{notify.ip_text(source_ip)}.\n"
-        f"Accion sugerida: {ACTION_LABELS.get(suggested_action, 'ninguna')} (requiere aprobacion en el panel, Seguridad).",
-    )
+    title = f"Shinji SOC · {severity.upper()} · {host.name}: {KIND_LABELS.get(kind, kind)}"
+    body = (f"{KIND_LABELS.get(kind, kind)} en {host.name}{notify.ip_text(source_ip)}.\n"
+            + (f"{detail['quien']}\n" if detail.get("quien") else "")
+            + f"Accion sugerida: {ACTION_LABELS.get(suggested_action, 'ninguna')} (requiere aprobacion en el panel, "
+              "Seguridad).")
+    notice = (f"sec|{host.id}|{kind}", severity, title, body)
+    local = kind in LOCAL_KINDS
+    if not local:
+        notify.notify_later(*notice)
     # En segundo plano: con la IA en CPU un resumen tarda decenas de segundos
     # y la peticion del agente que trajo el evento corta a los 30 s.
     rules = audit.rules_text(await audit.active_rules(session, "security_event"), kind)
-    asyncio.create_task(_summarize(event.id, build_event_prompt(host, kind, source_ip, detail, suggested_action, rules)))
+    asyncio.create_task(_summarize(event.id, build_event_prompt(host, kind, source_ip, detail, suggested_action, rules),
+                                   notice if local else None))
     return event
 
 
-async def _summarize(event_id, prompt: str) -> None:
+def notice_with_summary(notice: tuple, summary: str | None) -> tuple:
+    key, severity, title, body = notice
+    if summary:
+        text = summary.strip()[:700]
+        if not settings.notify_include_ips:
+            text = _IPV4_TEXT.sub("[IP]", text)
+        body += f"\n\nAnalisis de la IA: {text}"
+    else:
+        body += "\n\nLa IA todavia no termino su analisis: revisalo en el panel."
+    return key, severity, title, body
+
+
+async def _summarize(event_id, prompt: str, notice: tuple | None = None) -> None:
+    """notice: la notificacion de un evento local, que sale con el analisis
+    de la IA (o sin el, si tarda mas de NOTIFY_AFTER_AI_SECONDS o falla)."""
+    task = asyncio.create_task(ai.ask(prompt))
+    if notice is not None:
+        done, _ = await asyncio.wait({task}, timeout=NOTIFY_AFTER_AI_SECONDS)
+        ok = bool(done) and task.exception() is None
+        notify.notify_later(*notice_with_summary(notice, task.result() if ok else None))
     try:
-        summary = await ai.ask(prompt)
+        summary = await task
     except Exception:
         logger.exception("No se pudo generar el resumen de IA para el evento de seguridad")
         return
@@ -301,6 +354,7 @@ async def process_log_entries(session: AsyncSession, host: Host, entries: list[L
     window_start = now - timedelta(seconds=settings.ids_window_seconds)
 
     countable: set[str] = set()
+    hits: list[dict] = []
     for entry in entries:
         # Detras de Cloudflare o de un tunel, la IP del log es la del proxy:
         # se usa la reenviada si el log la trae. Si no, esa IP es la de todos
@@ -325,6 +379,8 @@ async def process_log_entries(session: AsyncSession, host: Host, entries: list[L
             )
         )
 
+        if entry.path and is_suspicious_path(entry.path) and not unresolved:
+            hits.append(attack_map.hit("WEB", ip, "detectado", f"{entry.method or ''} {entry.path}".strip(), ts))
         if entry.path and is_suspicious_path(entry.path) and not await _open_event(
             session, host.id, "path_scan", ip
         ):
@@ -334,6 +390,7 @@ async def process_log_entries(session: AsyncSession, host: Host, entries: list[L
             await create_event(session, host, "path_scan", ip, detail)
 
     await session.commit()
+    await attack_map.record(session, host, hits)
 
     for ip in countable:
         total = (
@@ -429,11 +486,20 @@ def _merge_waf_detail(detail: dict, entries: list[WafEntryIn], mode: str | None)
     return detail
 
 
+def _waf_hit_info(e: WafEntryIn) -> str:
+    attacks = sorted({r.attack for r in e.rules if r.attack})
+    return (",".join(attacks) + " " if attacks else "") + f"{e.method or ''} {e.uri or ''}".strip()
+
+
 async def process_waf_entries(session: AsyncSession, host: Host, payload: WafBatchIn) -> None:
     """Un evento abierto por IP: las peticiones nuevas de esa IP se suman al
     mismo evento (sin repetir la notificacion) hasta que se aprueba o
     descarta en el panel."""
     by_ip: dict[str, list[WafEntryIn]] = {}
+    await attack_map.record(session, host, [
+        attack_map.hit("WAF", e.ip.strip(), "bloqueado" if e.blocked else "detectado", _waf_hit_info(e), e.ts)
+        for e in payload.entries if e.ip.strip()
+    ])
     for entry in payload.entries:
         ip = entry.ip.strip()
         if ip:
@@ -461,6 +527,11 @@ async def process_auth_events(session: AsyncSession, host: Host, entries: list[A
         session.add(AuthAttempt(host_id=host.id, ts=e.ts or now, service=e.service, outcome=e.outcome,
                                 username=e.user, ip=e.ip, method=e.method))
     await session.commit()
+    await attack_map.record(session, host, [
+        attack_map.hit("SSH" if e.service == "ssh" else "PROXMOX", e.ip, "fallido",
+                       f"usuario {e.user}" if e.user else None, e.ts)
+        for e in entries if e.outcome in ("failed", "invalid_user")
+    ])
 
     window_start = now - timedelta(seconds=settings.ssh_window_seconds)
     threshold = settings.ssh_fail_threshold

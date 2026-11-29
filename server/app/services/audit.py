@@ -225,6 +225,20 @@ async def _vuln_items(session, hosts, aliases, limit):
     return len(groups), items
 
 
+def _launch_facts(d: dict) -> dict:
+    """Quien lanzo el proceso, sin nombres de personas: el servicio de
+    systemd, el paquete, si fue a mano desde una sesion, y las senales."""
+    ctx = d.get("context") or {}
+    sig = d.get("senales") or {}
+    out = {"servicio_systemd": ctx.get("unit"), "paquete": ctx.get("package"),
+           "contenedor": bool(ctx.get("container")),
+           "abierto_a_mano_desde_una_sesion": bool(ctx.get("session_user") or ctx.get("login_user")),
+           "procesos_padre": [str(p.get("name") or "")[:32] for p in (ctx.get("parents") or [])][:4]}
+    if sig:
+        out.update({"senales_intrusion": sig.get("intrusion") or [], "senales_legitimo": sig.get("legitimo") or []})
+    return {k: v for k, v in out.items() if v not in (None, [], "")} if ctx or sig else {}
+
+
 def _event_facts(e: SecurityEvent, hosts, aliases) -> dict:
     """Lo que el auditor necesita para juzgar el resumen, ya minimizado."""
     from app.services import ids
@@ -253,9 +267,11 @@ def _event_facts(e: SecurityEvent, hosts, aliases) -> dict:
         facts.update({"protocolo": d.get("proto"), "puerto": d.get("port"),
                       "solo_local": str(d.get("address") or "") in ("127.0.0.1", "::1"),
                       "proceso": scrub_event_text(str(d.get("cmdline") or d.get("process") or "")[:CMDLINE_CHARS], hosts, aliases)})
+        facts.update(_launch_facts(d))
     elif e.kind in ("service_outbound", "malicious_connection"):
         facts.update({"puerto_remoto": d.get("remote_port"), "cuenta": d.get("user"),
                       "proceso": scrub_event_text(str(d.get("cmdline") or d.get("process") or "")[:CMDLINE_CHARS], hosts, aliases)})
+        facts.update(_launch_facts(d))
     elif e.kind == "waf_attack":
         facts.update({"peticiones": d.get("hits"), "bloqueadas": d.get("blocked"), "modo_waf": d.get("mode"),
                       "tipos_de_ataque": d.get("attack_types"),

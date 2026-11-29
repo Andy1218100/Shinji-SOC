@@ -109,6 +109,7 @@ emit_file "log_tailer.py"        '$INSTALL_DIR/log_tailer.py'
 emit_file "main.py"              '$INSTALL_DIR/main.py'
 emit_file "metrics.py"           '$INSTALL_DIR/metrics.py'
 emit_file "process_watch.py"     '$INSTALL_DIR/process_watch.py'
+emit_file "proc_context.py"      '$INSTALL_DIR/proc_context.py'
 emit_file "waf_watch.py"         '$INSTALL_DIR/waf_watch.py'
 emit_file "requirements.txt"     '$INSTALL_DIR/requirements.txt'
 emit_file "kill_process.sh"      '$INSTALL_DIR/kill_process.sh' 755
