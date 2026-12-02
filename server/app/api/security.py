@@ -11,10 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user, require_admin
 from app.core.db import get_db
 from app.models.host import Host
-from app.models.security import AttackHit, BlockedIP, Command, KnownProcess, SecurityEvent
+from app.models.security import AllowedIP, AttackHit, BlockedIP, Command, KnownProcess, SecurityEvent
 from app.models.user import User
-from app.schemas.security import AllowProcessRequest, BlockedIPOut, KnownProcessOut, SecurityEventOut
-from app.services import attack_map, auth, availability, blocking, geoip, known_processes, reports
+from app.schemas.security import (AllowedIPCreate, AllowedIPOut, AllowProcessRequest, BlockedIPOut, KnownProcessOut,
+                                  SecurityEventOut)
+from app.services import allowlist, attack_map, auth, availability, blocking, geoip, known_processes, reports
 from app.services.attack_map import attack_hits_bus
 from app.services.event_bus import security_events_bus
 
@@ -86,6 +87,7 @@ async def list_security_events(
         commands = {c.security_event_id: c for c in rows}  # el ultimo gana
     previous = await blocking.previous_by_ip(
         db, {e.source_ip for e in events if e.suggested_action == "block_ip" and e.source_ip})
+    allowed = await allowlist.networks(db)
     out = []
     for e in events:
         item = SecurityEventOut.model_validate(e)
@@ -98,6 +100,7 @@ async def list_security_events(
         if e.suggested_action == "block_ip" and e.source_ip:
             item.block_previous = previous.get(e.source_ip, 0)
             item.block_suggested = blocking.step(item.block_previous)
+            item.allowlisted = allowlist.contains(allowed, e.source_ip)
         out.append(item)
     return out
 
@@ -191,6 +194,9 @@ async def approve_security_event(event_id: str, duration: str | None = Query(def
     if event.suggested_action == "block_ip":
         if duration is not None and duration not in blocking.SECONDS:
             raise HTTPException(status_code=400, detail="Duracion invalida (5m, 30m, 1h, 6h, 24h, 3d o 7d)")
+        if allowlist.contains(await allowlist.networks(db), event.source_ip):
+            raise HTTPException(status_code=409, detail="Esa IP esta en la lista blanca: quitala de la lista para "
+                                                        "poder bloquearla")
         previous = await blocking.previous_blocks(db, event.source_ip, now)
         key = duration or blocking.step(previous)
         active = await blocking.active_block(db, event.host_id, event.source_ip)
@@ -280,6 +286,57 @@ async def unblock_ip(blocked_id: str, db: AsyncSession = Depends(get_db)):
     blocked.unblocked_at = datetime.now(timezone.utc)
     await db.commit()
     return {"status": "ok", "command_id": str(command.id)}
+
+
+# --------------------------------------------------------------- lista blanca
+
+@router.get("/allowlist", dependencies=[Depends(get_current_user)])
+async def list_allowlist(db: AsyncSession = Depends(get_db)):
+    rows = (await db.execute(select(AllowedIP).order_by(AllowedIP.source.desc(), AllowedIP.created_at))).scalars().all()
+    return {"entries": [AllowedIPOut.model_validate(r) for r in rows], "public_ip": allowlist.public_state()}
+
+
+@router.post("/allowlist")
+async def add_allowlist(payload: AllowedIPCreate, db: AsyncSession = Depends(get_db),
+                        admin: User = Depends(require_admin)):
+    """Pide MFA: una IP en la lista blanca no se bloquea nunca sola. Si ya
+    estaba bloqueada (te bloqueaste a ti mismo), se desbloquea."""
+    if not auth.verify_totp(admin.mfa_secret, payload.mfa_code):
+        raise HTTPException(status_code=401, detail="Codigo MFA invalido")
+    try:
+        network = allowlist.normalize(payload.network)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    if (await db.execute(select(AllowedIP).where(AllowedIP.network == network))).scalars().first():
+        raise HTTPException(status_code=409, detail=f"{network} ya esta en la lista blanca")
+    entry = AllowedIP(network=network, note=(payload.note or "").strip()[:200] or None, source="manual",
+                      created_by=admin.username)
+    db.add(entry)
+    unblocked = await allowlist.unblock_matching(db, network)
+    await db.commit()
+    await db.refresh(entry)
+    return {"status": "ok", "entry": AllowedIPOut.model_validate(entry), "unblocked": unblocked}
+
+
+@router.delete("/allowlist/{entry_id}", dependencies=[Depends(require_admin)])
+async def delete_allowlist(entry_id: str, db: AsyncSession = Depends(get_db)):
+    entry = (await db.execute(select(AllowedIP).where(AllowedIP.id == _uuid_or_none(entry_id, "entrada")))
+             ).scalar_one_or_none()
+    if entry is None:
+        raise HTTPException(status_code=404, detail="No encontrada")
+    if entry.source == allowlist.PUBLIC_SOURCE:
+        raise HTTPException(status_code=400, detail="La IP publica del panel se maneja en Configuracion > Bloqueo "
+                                                    "de IPs (Agregar sola la IP publica de este panel)")
+    await db.delete(entry)
+    await db.commit()
+    return {"status": "ok"}
+
+
+@router.post("/allowlist/refresh-public", dependencies=[Depends(require_admin)])
+async def refresh_public_ip(db: AsyncSession = Depends(get_db)):
+    """Revisar ahora la IP publica del panel (ademas de cada N horas)."""
+    ip = await allowlist.refresh_public_ip(db)
+    return {"ip": ip, "public_ip": allowlist.public_state()}
 
 
 # ------------------------------------------------------------------ reportes

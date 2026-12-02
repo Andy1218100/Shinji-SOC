@@ -10,7 +10,7 @@
 - Automatico (AUTO_BLOCK_ENABLED): solo para eventos que son claramente un
   ataque (auto_reason) y solo hasta AUTO_BLOCK_MAX (5 min por defecto).
   Nunca para logins exitosos, IPs de proxies, IPs privadas (salvo
-  AUTO_BLOCK_PRIVATE) ni las de AUTO_BLOCK_EXCLUDE.
+  AUTO_BLOCK_PRIVATE) ni las de la lista blanca (services/allowlist.py).
 """
 
 import ipaddress
@@ -190,19 +190,9 @@ async def expire_once(session: AsyncSession, now: datetime | None = None) -> int
 
 # ----------------------------------------------------------- automatico
 
-_exclude_cache: tuple[str, list] = ("", [])
-
-
-def _excluded_networks() -> list:
-    global _exclude_cache
-    text = settings.auto_block_exclude or ""
-    if _exclude_cache[0] != text:
-        _exclude_cache = (text, netlists._networks(text, "AUTO_BLOCK_EXCLUDE"))
-    return _exclude_cache[1]
-
-
-def excluded(ip_text: str | None) -> str | None:
-    """Por que esta IP no se bloquea sola (None: se puede)."""
+def excluded(ip_text: str | None, allowed=()) -> str | None:
+    """Por que esta IP no se bloquea sola (None: se puede). allowed: redes
+    de la lista blanca."""
     ip = netlists.parse_ip(ip_text)
     if ip is None:
         return "no es una IP"
@@ -210,8 +200,8 @@ def excluded(ip_text: str | None) -> str | None:
         return "IP local"
     if netlists.is_proxy(ip_text):
         return "IP de un proxy o tunel"
-    if any(ip.version == n.version and ip in n for n in _excluded_networks()):
-        return "esta en las excepciones del bloqueo automatico"
+    if any(ip.version == n.version and ip in n for n in allowed):
+        return "esta en la lista blanca"
     if not ip.is_global and not settings.auto_block_private:
         return "IP privada (red local)"
     return None
@@ -258,7 +248,9 @@ async def auto_block(session: AsyncSession, host: Host, event: SecurityEvent) ->
     if reason is None:
         return None
     ip = event.source_ip or ""
-    if excluded(ip) is not None:
+    from app.services import allowlist
+
+    if excluded(ip, await allowlist.networks(session)) is not None:
         return None
     if await active_block(session, host.id, ip) is not None or await pending_block(session, host.id, ip):
         return None

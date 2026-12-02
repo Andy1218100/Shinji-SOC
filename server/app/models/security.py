@@ -77,6 +77,21 @@ class BlockedIP(Base):
     decided_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
+class AllowedIP(Base):
+    """Lista blanca: IPs o rangos que el panel nunca bloquea solo y que no se
+    pueden bloquear a mano sin quitarlos antes (services/allowlist.py)."""
+
+    __tablename__ = "allowed_ips"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    network: Mapped[str] = mapped_column(String(64), unique=True)  # 203.0.113.10 o 198.51.100.0/24
+    note: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    source: Mapped[str] = mapped_column(String(16), default="manual")  # manual | panel_publico
+    created_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class AuthAttempt(Base):
     """Intentos de login (SSH y web de Proxmox) que manda el agente ya
     parseados. Ventana corta para detectar fuerza bruta; se purgan segun

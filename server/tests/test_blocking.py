@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest import mock
 
-from app.services import app_settings, blocking
+from app.services import allowlist, app_settings, blocking
 from app.services.ids import build_event_prompt
 from tests.helpers import host, override
 
@@ -113,34 +113,37 @@ class AutoReasonTests(unittest.TestCase):
 
 class ExcludedTests(unittest.TestCase):
     def test_private_only_when_allowed(self):
-        with override(auto_block_private=False, auto_block_exclude=""):
+        with override(auto_block_private=False):
             self.assertIn("privada", blocking.excluded("192.168.1.50"))
             self.assertIsNone(blocking.excluded(PUBLIC_IP))
-        with override(auto_block_private=True, auto_block_exclude=""):
+        with override(auto_block_private=True):
             self.assertIsNone(blocking.excluded("192.168.1.50"))
             self.assertEqual(blocking.excluded("127.0.0.1"), "IP local")
 
-    def test_exclusion_list_and_garbage(self):
-        with override(auto_block_private=True, auto_block_exclude="45.155.205.0/24, 2001:db8::1"):
-            self.assertIn("excepciones", blocking.excluded(PUBLIC_IP))
-            self.assertIn("excepciones", blocking.excluded("2001:db8::1"))
-            self.assertIsNone(blocking.excluded("45.155.206.1"))
+    def test_allowlist_and_garbage(self):
+        nets = allowlist.parse_networks(["45.155.205.0/24", "2001:db8::1"])
+        with override(auto_block_private=True):
+            self.assertIn("lista blanca", blocking.excluded(PUBLIC_IP, nets))
+            self.assertIn("lista blanca", blocking.excluded("2001:db8::1", nets))
+            self.assertIsNone(blocking.excluded("45.155.206.1", nets))
         self.assertEqual(blocking.excluded("local:sudo_failure/x"), "no es una IP")
 
-    def test_setting_rejects_bad_ranges(self):
-        field = next(f for f in app_settings.CATALOG if f.key == "AUTO_BLOCK_EXCLUDE")
-        self.assertEqual(app_settings.parse(field, "203.0.113.10, 198.51.100.0/24"), "203.0.113.10, 198.51.100.0/24")
-        with self.assertRaises(ValueError):
-            app_settings.parse(field, "203.0.113.10, mi-casa")
+    def test_settings(self):
         choice = next(f for f in app_settings.CATALOG if f.key == "AUTO_BLOCK_MAX")
         self.assertEqual(choice.choices, blocking.KEYS)
+        hours = next(f for f in app_settings.CATALOG if f.key == "PUBLIC_IP_REFRESH_HOURS")
+        self.assertEqual(app_settings.parse(hours, "6"), 6)
+        with self.assertRaises(ValueError):
+            app_settings.parse(hours, "0")
+        self.assertNotIn("AUTO_BLOCK_EXCLUDE", app_settings.BY_KEY)
 
 
-def run_auto(ev, previous=0, active=None, pending=False, **settings):
+def run_auto(ev, previous=0, active=None, pending=False, allowed=(), **settings):
     session = FakeSession()
-    values = dict(auto_block_enabled=True, auto_block_max="5m", auto_block_private=False, auto_block_exclude="")
+    values = dict(auto_block_enabled=True, auto_block_max="5m", auto_block_private=False)
     values.update(settings)
     with override(**values), \
+            mock.patch.object(allowlist, "networks", mock.AsyncMock(return_value=allowlist.parse_networks(allowed))), \
             mock.patch.object(blocking, "active_block", mock.AsyncMock(return_value=active)), \
             mock.patch.object(blocking, "pending_block", mock.AsyncMock(return_value=pending)), \
             mock.patch.object(blocking, "previous_blocks", mock.AsyncMock(return_value=previous)):
@@ -175,7 +178,7 @@ class AutoBlockTests(unittest.TestCase):
         cases = [
             dict(auto_block_enabled=False),
             dict(ev=event(ip="192.168.1.50")),
-            dict(auto_block_exclude=PUBLIC_IP),
+            dict(allowed=[PUBLIC_IP]),
             dict(active=SimpleNamespace()),
             dict(pending=True),
             dict(ev=event("login_after_failures")),

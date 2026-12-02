@@ -150,10 +150,15 @@ CATALOG: tuple[Field, ...] = (
           "IPs de red local (192.168.x.x, 10.x.x.x...). Apagado por defecto: un proxy inverso o tu propio equipo "
           "suelen estar en la red local. Para probar en un laboratorio, activalo.",
           section="Bloqueo automatico"),
-    Field("AUTO_BLOCK_EXCLUDE", "auto_block_exclude", "Nunca bloquear solas", "Bloqueo de IPs", "str",
-          "IPs o rangos separados por coma que el panel nunca bloquea solo (tu IP fija, la oficina, un monitor "
-          "externo). Igual puedes bloquearlas a mano desde una alerta. Ej. 203.0.113.10, 198.51.100.0/24",
-          optional=True, section="Bloqueo automatico"),
+    Field("ALLOWLIST_PUBLIC_IP", "allowlist_public_ip", "Agregar sola la IP publica de este panel", "Bloqueo de IPs",
+          "bool",
+          "El panel pregunta su IP publica a api.ipify.org (o icanhazip.com, ifconfig.me) y la mantiene en la lista "
+          "blanca: si estas en la misma red que el panel, tu IP queda protegida sin escribirla. Si cambia, la anterior "
+          "sale de la lista. Las demas se agregan en Seguridad > Lista blanca.",
+          section="Lista blanca"),
+    Field("PUBLIC_IP_REFRESH_HOURS", "public_ip_refresh_hours", "Revisar la IP publica cada", "Bloqueo de IPs", "int",
+          "Con una IP de casa que cambia sola, menos horas la siguen mas de cerca. Si la consulta falla, reintenta "
+          "en 10 minutos.", min=1, max=168, applies="Desde la proxima revision", unit="h", section="Lista blanca"),
     Field("VULN_SCAN_INTERVAL_SECONDS", "vuln_scan_interval_seconds", "Escaneo de vulnerabilidades cada", "Escaneos y alertas", "int",
           "Cada cuanto se revisan todos los hosts (ademas de cada inventario nuevo).",
           min=3600, max=604800, applies="Desde el proximo ciclo", unit="s"),
@@ -294,7 +299,7 @@ def parse(field: Field, raw) -> object:
         raise ValueError(f"{field.label}: no parece una direccion de correo")
     if field.key == "MAXMIND_ACCOUNT_ID" and value and not value.isdigit():
         raise ValueError(f"{field.label}: es un numero")
-    if field.key in ("AUTO_BLOCK_EXCLUDE", "TRUSTED_PROXIES") and value:
+    if field.key == "TRUSTED_PROXIES" and value:
         for item in value.replace(";", ",").replace(" ", ",").split(","):
             try:
                 if item.strip():

@@ -15,7 +15,7 @@ Cómo generar, en un **laboratorio**, eventos críticos que Shinji SOC detecta, 
    ```
 
    Cada sitio debe terminar en `combined`, por ejemplo `CustomLog ${APACHE_LOG_DIR}/access.log combined`. Si dice `common` u otro, cámbialo a `combined` y recarga Apache (`sudo systemctl reload apache2`).
-4. **Bloqueo automático:** el laboratorio usa IPs privadas, que el panel no bloquea solo. Para probarlo, activa **Configuración > Bloqueo de IPs > También IPs privadas**. Así la fuerza bruta del paso 3 bloquea la IP atacante 5 min y el paso 4 (login) no entra: corre primero el script sin esa opción, o espera 5 min, o desbloquea en **Seguridad > IPs bloqueadas**.
+4. **Bloqueo automático:** el laboratorio usa IPs privadas, que el panel no bloquea solo. Para probarlo, activa **Configuración > Bloqueo de IPs > También IPs privadas**. Así la fuerza bruta del paso 3 bloquea la IP atacante 5 min y el paso 4 (login) no entra: corre primero el script sin esa opción, o espera 5 min, o desbloquea en **Seguridad > IPs bloqueadas**. Si agregas la IP de la máquina atacante a **Seguridad > Lista blanca**, no se bloquea sola (sirve para mostrar la lista blanca).
 5. **Notificaciones** (opcional): con Telegram, ntfy o correo configurados, cada evento crítico avisa. Los eventos del propio host (puertos, sudo, cuentas) avisan después del análisis de la IA.
 6. Desde la máquina atacante (por ejemplo Kali): `sudo apt install sshpass curl`.
 

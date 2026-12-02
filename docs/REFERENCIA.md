@@ -185,9 +185,16 @@ Se bloquean solos:
 | Ataque web (WAF) | crítico, con 3 peticiones o más y más de una ruta o tipo de ataque. Una regla repetida en una sola ruta puede ser un falso positivo |
 | Cualquier evento que sugiere bloquear | si la IP está en Spamhaus DROP |
 
-Nunca se bloquean solos: los logins exitosos (login después de fallos, login desde una IP que atacó la web), las IPs de Cloudflare o de un proxy de confianza, las IPs privadas (salvo **También IPs privadas**, `AUTO_BLOCK_PRIVATE`) y las de **Nunca bloquear solas** (`AUTO_BLOCK_EXCLUDE`, IPs o rangos separados por coma). Agrega ahí tu IP fija, la de la oficina o un monitor externo: el bloqueo es en el firewall del host y corta todo, también SSH.
+Nunca se bloquean solos: los logins exitosos (login después de fallos, login desde una IP que atacó la web), las IPs de Cloudflare o de un proxy de confianza, las IPs privadas (salvo **También IPs privadas**, `AUTO_BLOCK_PRIVATE`) y las de la [lista blanca](#lista-blanca). El bloqueo es en el firewall del host y corta todo, también SSH: pon en la lista blanca las IPs desde las que entras.
 
 El evento queda resuelto con "Bloqueo automatico: 5 min (1er bloqueo de esta IP en 30 dias): fuerza bruta: 6 logins fallidos en 600 s", el aviso de Telegram, ntfy o correo lo dice, y el reporte del incidente lo registra como "Automático".
+
+### Lista blanca
+
+En **Seguridad > Lista blanca** van las IPs o rangos que nunca se bloquean solos: tu casa, la oficina, un monitor externo. Tampoco se pueden bloquear a mano desde una alerta: el panel pide quitarlas antes de la lista, y la alerta muestra "En lista blanca" en vez del botón **Bloquear**. Los eventos de esas IPs se siguen registrando y avisando.
+
+- **Agregar** pide el código MFA, porque una IP de la lista no se bloquea nunca sola. Acepta una IP o un rango (`203.0.113.10`, `198.51.100.0/24`), como mucho `/8` en IPv4 y `/32` en IPv6. Si la IP estaba bloqueada (por ejemplo, te bloqueaste a ti mismo y entras desde el teléfono), se desbloquea en todos los hosts.
+- **IP pública del panel:** con **Configuración > Bloqueo de IPs > Agregar sola la IP pública de este panel** (`ALLOWLIST_PUBLIC_IP`, activado por defecto), el panel le pregunta su IP pública a `api.ipify.org` (si no responde, a `ipv4.icanhazip.com` y luego a `ifconfig.me`) al arrancar y cada 6 horas (**Revisar la IP pública cada**, `PUBLIC_IP_REFRESH_HOURS`), y la mantiene en la lista. Si cambia, la anterior sale. Si ningún servicio responde, se queda la última conocida y se reintenta en 10 minutos. **Revisar ahora** la consulta en el momento. Esto protege tu IP solo si te conectas desde la misma red que el panel; desde otra red (la universidad, el teléfono), agrégala a mano.
 
 El bloqueo usa fail2ban con un jail propio (`shinjisoc`) que no detecta nada por su cuenta: solo recibe los bloqueos del panel. El agente corre como un usuario sin privilegios; su `sudoers` solo le permite `fail2ban-client set * banip/unbanip *`, terminar procesos con `kill_process.sh`, dar lectura a logs con `grant_log_access.sh`, leer las conexiones con `ss -tunapH` y cambiar el modo del WAF (`shinji-soc-waf modo deteccion|bloqueo`, desde la página del host con MFA).
 

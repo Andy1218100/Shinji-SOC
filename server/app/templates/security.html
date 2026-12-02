@@ -128,6 +128,24 @@
 </section>
 
 <section class="panel">
+  <h2>Lista blanca</h2>
+  <p class="section-desc">IPs o rangos que el panel nunca bloquea solo y que no se pueden bloquear a mano sin quitarlos antes de la lista. Agregar una IP que estaba bloqueada la desbloquea en todos los hosts.</p>
+  <p class="allow-public" id="allow-public"></p>
+  {% if user.is_admin %}
+  <form class="report-form allow-form" id="allowlist-form" autocomplete="off">
+    <label><span>IP o rango</span><input type="text" id="al-network" placeholder="203.0.113.10 o 198.51.100.0/24" maxlength="64" required /></label>
+    <label class="grow"><span>Nota (opcional)</span><input type="text" id="al-note" placeholder="Casa, oficina, monitor externo" maxlength="200" /></label>
+    <label><span>Codigo MFA</span><input type="text" id="al-mfa" placeholder="6 digitos" inputmode="numeric" maxlength="8" autocomplete="one-time-code" /></label>
+    <div class="row-actions"><button type="submit" class="primary">Agregar</button></div>
+  </form>
+  <p class="login-error" id="al-error"></p>
+  {% endif %}
+  <div id="allowlist-wrap">
+    <div class="empty-state"><p>Cargando...</p></div>
+  </div>
+</section>
+
+<section class="panel">
   <h2>Procesos conocidos</h2>
   <p class="section-desc">Programas que normalmente abren puertos o conexiones. Sus eventos quedan en "Solo historial" sin avisar. Se agregan desde una alerta con "Es normal".</p>
   <div id="known-wrap">
@@ -582,7 +600,9 @@ function actionsCell(ev) {
   const report = `<a class="btn sm ghost" href="${esc(reportUrl(`/api/v1/security-events/${encodeURIComponent(ev.id)}/report.pdf`, {}))}" title="Reporte del incidente en PDF">Reporte PDF</a>`;
   if (!isAdmin) return `<div class="row-actions">${report}</div>`;
   const btns = [];
-  if (ev.status === 'open' && ev.suggested_action === 'block_ip') {
+  if (ev.status === 'open' && ev.suggested_action === 'block_ip' && ev.allowlisted) {
+    btns.push('<span class="badge neutral" title="Quitala de la lista blanca para poder bloquearla">En lista blanca</span>');
+  } else if (ev.status === 'open' && ev.suggested_action === 'block_ip') {
     btns.push(`<span class="block-pick">${durationSelect('data-dur-for', ev.id, ev.block_suggested || '5m', 'Duracion del bloqueo')}`
       + `<button class="sm primary" data-approve="${esc(ev.id)}" title="Bloquear la IP con fail2ban por el tiempo elegido">Bloquear</button></span>`);
   } else if (ev.status === 'open' && ev.suggested_action) btns.push(`<button class="sm primary" data-approve="${esc(ev.id)}">${esc(ACTION_TEXT[ev.suggested_action] || ev.suggested_action)}</button>`);
@@ -805,6 +825,77 @@ async function loadBlocked() {
   }));
 }
 
+// ------------------------------------------------------- lista blanca
+async function loadAllowlist() {
+  const wrap = document.getElementById('allowlist-wrap');
+  let data;
+  try {
+    const res = await fetch('/api/v1/allowlist');
+    if (!res.ok) throw new Error(String(res.status));
+    data = await res.json();
+  } catch (e) { wrap.innerHTML = '<div class="empty-state"><p>No se pudo cargar la lista blanca.</p></div>'; return; }
+  const pub = data.public_ip || {};
+  const refresh = isAdmin && pub.enabled ? ' <button class="sm ghost" type="button" id="al-refresh">Revisar ahora</button>' : '';
+  let line;
+  if (!pub.enabled) line = 'La IP publica del panel no se agrega sola (Configuracion > Bloqueo de IPs).';
+  else if (pub.error) line = `No se pudo saber la IP publica del panel: ${esc(pub.error)}. Se reintenta en 10 minutos.`;
+  else if (pub.ip) line = `IP publica del panel: <span class="mono">${esc(pub.ip)}</span>, revisada ${formatDate(pub.checked_at)}; se revisa cada ${esc(pub.refresh_hours)} h.`;
+  else line = `La IP publica del panel se revisa al arrancar y cada ${esc(pub.refresh_hours)} h.`;
+  document.getElementById('allow-public').innerHTML = line + refresh;
+  const btn = document.getElementById('al-refresh');
+  if (btn) btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    const res = await adminAction('/api/v1/allowlist/refresh-public');
+    btn.disabled = false;
+    if (!res) return;
+    const out = await res.json();
+    toast(out.ip ? `IP publica del panel: ${out.ip}` : 'No se pudo saber la IP publica del panel.', out.ip ? 'success' : 'error');
+    loadAllowlist();
+  });
+  const rows = data.entries || [];
+  if (!rows.length) { wrap.innerHTML = '<div class="empty-state"><p>La lista blanca esta vacia.</p></div>'; return; }
+  wrap.innerHTML = `
+    <table class="data">
+      <thead><tr><th>IP o rango</th><th>Nota</th><th>Origen</th><th>Desde</th><th></th></tr></thead>
+      <tbody>${rows.map(r => {
+        const auto = r.source === 'panel_publico';
+        return `<tr>
+        <td class="mono">${esc(r.network)}</td>
+        <td>${esc(r.note || '-')}</td>
+        <td>${auto ? '<span class="badge ok">IP publica del panel</span>' : `Manual${r.created_by ? ` · ${esc(r.created_by)}` : ''}`}</td>
+        <td>${formatDate(r.created_at)}${auto && r.updated_at ? `<div class="muted small">revisada ${formatDate(r.updated_at)}</div>` : ''}</td>
+        <td>${isAdmin && !auto ? `<button class="sm ghost" data-unallow="${esc(r.id)}">Quitar</button>` : ''}</td></tr>`;
+      }).join('')}</tbody>
+    </table>`;
+  wrap.querySelectorAll('[data-unallow]').forEach(b => b.addEventListener('click', async () => {
+    const res = await adminAction(`/api/v1/allowlist/${encodeURIComponent(b.dataset.unallow)}`, 'DELETE');
+    if (res) { toast('Quitada de la lista blanca: se puede volver a bloquear.', 'success'); loadAllowlist(); loadEvents(); }
+  }));
+}
+
+const allowForm = document.getElementById('allowlist-form');
+if (allowForm) allowForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const errorEl = document.getElementById('al-error');
+  errorEl.textContent = '';
+  const body = {
+    network: document.getElementById('al-network').value.trim(),
+    note: document.getElementById('al-note').value.trim() || null,
+    mfa_code: document.getElementById('al-mfa').value.trim(),
+  };
+  if (!body.mfa_code) { errorEl.textContent = 'Ingresa el codigo de tu app de autenticacion.'; return; }
+  const res = await fetch('/api/v1/allowlist', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  let data = {};
+  try { data = await res.json(); } catch (err) { /* sin cuerpo */ }
+  if (!res.ok) { errorEl.textContent = data.detail || `Error HTTP ${res.status}`; return; }
+  allowForm.reset();
+  const freed = data.unblocked ? ` y se desbloqueo en ${data.unblocked} host${data.unblocked === 1 ? '' : 's'}` : '';
+  toast(`${data.entry.network} agregada a la lista blanca${freed}.`, 'success');
+  loadAllowlist(); loadBlocked(); loadEvents();
+});
+
 // ------------------------------------------------------------- inicio
 (async () => {
   const data = await loadSummary();
@@ -812,6 +903,7 @@ async function loadBlocked() {
   connectHits();
   loadEvents();
   loadBlocked();
+  loadAllowlist();
   loadKnown();
 })();
 setInterval(loadSummary, 20000);

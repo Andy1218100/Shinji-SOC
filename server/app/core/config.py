@@ -73,12 +73,15 @@ class Settings(BaseSettings):
     protected_paths: str = ""
     # Bloqueo automatico de IPs (services/blocking.py): solo eventos que son
     # claramente un ataque y solo hasta auto_block_max (5m, 30m, 1h, 6h,
-    # 24h, 3d o 7d). Las IPs privadas solo con auto_block_private; las de
-    # auto_block_exclude (IPs o rangos separados por coma), nunca.
+    # 24h, 3d o 7d). Las IPs privadas solo con auto_block_private; las de la
+    # lista blanca (services/allowlist.py), nunca.
     auto_block_enabled: bool = True
     auto_block_max: str = "5m"
     auto_block_private: bool = False
-    auto_block_exclude: str = ""
+    # La IP publica del panel entra sola a la lista blanca, revisada cada
+    # public_ip_refresh_hours horas.
+    allowlist_public_ip: bool = True
+    public_ip_refresh_hours: int = 6
     # Proxies y tuneles cuya IP no es la del visitante (ademas de Cloudflare,
     # que se reconoce solo): IPs o rangos separados por coma.
     trusted_proxies: str = "127.0.0.0/8, ::1"

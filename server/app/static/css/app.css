@@ -595,6 +595,16 @@ button.sm, .btn.sm {
   display: flex;
   gap: var(--space-2);
 }
+.allow-form { margin-bottom: var(--space-2); }
+.allow-form .grow { flex: 1 1 220px; }
+.allow-form input { min-width: 0; }
+.allow-form #al-network { width: 240px; }
+.allow-form #al-mfa { width: 110px; }
+.allow-public {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
 .blocked-table .row-actions {
   flex-wrap: wrap;
   justify-content: flex-end;

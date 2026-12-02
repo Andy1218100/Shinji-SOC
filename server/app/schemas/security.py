@@ -36,6 +36,7 @@ class SecurityEventOut(BaseModel):
     # escalera para el proximo (services/blocking.py).
     block_previous: int = 0
     block_suggested: str | None = None
+    allowlisted: bool = False  # la IP esta en la lista blanca: no se puede bloquear
 
     class Config:
         from_attributes = True
@@ -73,6 +74,25 @@ class CommandOut(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+class AllowedIPOut(BaseModel):
+    id: UUIDStr
+    network: str
+    note: str | None
+    source: str
+    created_by: str | None
+    created_at: datetime
+    updated_at: datetime | None
+
+    class Config:
+        from_attributes = True
+
+
+class AllowedIPCreate(BaseModel):
+    network: str = Field(max_length=64)
+    note: str | None = Field(default=None, max_length=200)
+    mfa_code: str
 
 
 class CommandResultIn(BaseModel):
