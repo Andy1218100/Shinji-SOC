@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="es">
+<html lang="es" data-theme="{{ ui_theme() }}">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -7,7 +7,11 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  {% if ui_theme() == 'evangelion' %}
+  <link href="https://fonts.googleapis.com/css2?family=Archivo+Narrow:wght@500;600;700&family=Shippori+Mincho+B1:wght@800&display=swap" rel="stylesheet" />
+  {% endif %}
   <link rel="stylesheet" href="/static/css/app.css?v={{ css_version }}" />
+  {% if ui_theme() == 'evangelion' %}<link rel="stylesheet" href="/static/css/theme-evangelion.css?v={{ theme_css_version }}" />{% endif %}
   <script src="https://unpkg.com/htmx.org@2.0.3"></script>
 </head>
 <body>
@@ -59,7 +63,7 @@
         </button>
       </div>
     </aside>
-    <main class="content">{% block content %}{% endblock %}</main>
+    <main class="content" data-page="{{ active_nav }}">{% block content %}{% endblock %}</main>
   </div>
   <script src="/static/js/app.js?v={{ js_version }}"></script>
 </body>

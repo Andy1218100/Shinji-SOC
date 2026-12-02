@@ -33,6 +33,15 @@ def _mtime_version(*path_parts: str) -> int:
 
 templates.env.globals["css_version"] = _mtime_version("static", "css", "app.css")
 templates.env.globals["js_version"] = _mtime_version("static", "js", "app.js")
+templates.env.globals["theme_css_version"] = _mtime_version("static", "css", "theme-evangelion.css")
+
+
+def ui_theme() -> str:
+    """Tema elegido en Configuracion; se lee en cada pagina (cambia en caliente)."""
+    return "evangelion" if settings.ui_theme == "evangelion" else "clasico"
+
+
+templates.env.globals["ui_theme"] = ui_theme
 
 
 def host_status(metric: Metric | None) -> str:

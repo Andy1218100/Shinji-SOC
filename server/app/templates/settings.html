@@ -25,7 +25,7 @@ function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ "&": "&amp;
 
 // Orden de las secciones: lo que se revisa mas seguido primero.
 const GROUP_ORDER = ['Notificaciones', 'Inteligencia artificial', 'Deteccion de intrusos', 'Bloqueo de IPs', 'Escaneos y alertas',
-  'Mapa de ataques (GeoIP)', 'Respaldos', 'Retencion de datos', 'Sesiones y acceso'];
+  'Mapa de ataques (GeoIP)', 'Respaldos', 'Retencion de datos', 'Sesiones y acceso', 'Apariencia'];
 const GROUP_DESC = {
   'Notificaciones': 'Avisos por Telegram, ntfy o correo cuando hay un evento de seguridad o vulnerabilidades para actualizar. Se puede usar uno, varios o ninguno.',
   'Inteligencia artificial': 'La IA resume los eventos, lee los informes de los hosts y recomienda que hacer con cada vulnerabilidad.',
@@ -36,6 +36,7 @@ const GROUP_DESC = {
   'Respaldos': 'Copias de la base de datos en la carpeta backups/ del proyecto.',
   'Retencion de datos': 'Cuanto se guarda cada tipo de dato antes de borrarlo.',
   'Sesiones y acceso': 'Inicio de sesion en este panel.',
+  'Apariencia': 'Como se ve el panel. No cambia lo que muestra ni como funciona.',
 };
 const CHANNELS = { 'Telegram': 'Telegram', 'ntfy': 'ntfy', 'Correo (SMTP)': 'correo' };
 const UNIT_SUFFIX = { s: 's', h: 'h', d: 'dias' };
@@ -461,6 +462,8 @@ async function save() {
   byKey = Object.fromEntries(config.fields.map(f => [f.key, f]));
   render();
   toast(`Guardado: ${data.changed.length} cambio${data.changed.length === 1 ? '' : 's'}.`, 'success');
+  // El tema es una hoja de estilos aparte: recargar para verlo.
+  if (data.changed.includes('UI_THEME')) setTimeout(() => location.reload(), 600);
 }
 
 // Confirmacion en linea con codigo MFA (reemplaza al prompt() del navegador).

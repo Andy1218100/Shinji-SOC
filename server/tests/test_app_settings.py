@@ -67,5 +67,35 @@ class EnvFileTests(unittest.TestCase):
         self.assertNotIn("token-largo-de-prueba", dump)
 
 
+class ThemeTests(unittest.TestCase):
+    """Tema visual (UI_THEME): clasico por defecto, evangelion opcional."""
+
+    def test_setting_accepts_only_known_themes(self):
+        field = app_settings.BY_KEY["UI_THEME"]
+        self.assertEqual(field.choices, ("clasico", "evangelion"))
+        self.assertEqual(app_settings.parse(field, "evangelion"), "evangelion")
+        with self.assertRaises(ValueError):
+            app_settings.parse(field, "rosa")
+
+    def test_default_is_the_classic_theme(self):
+        self.assertEqual(type(settings).model_fields["ui_theme"].default, "clasico")
+
+    def test_login_page_loads_the_theme_only_when_chosen(self):
+        from app.api.dashboard import templates
+
+        page = templates.env.get_template("login.html")
+        with override(ui_theme="clasico"):
+            html = page.render(request=None)
+            self.assertIn('data-theme="clasico"', html)
+            self.assertNotIn("theme-evangelion.css", html)
+            self.assertNotIn("Shippori", html)
+        with override(ui_theme="evangelion"):
+            html = page.render(request=None)
+            self.assertIn('data-theme="evangelion"', html)
+            self.assertIn("/static/css/theme-evangelion.css", html)
+        with override(ui_theme="otro"):  # valor viejo o roto en el .env: tema clasico
+            self.assertIn('data-theme="clasico"', page.render(request=None))
+
+
 if __name__ == "__main__":
     unittest.main()

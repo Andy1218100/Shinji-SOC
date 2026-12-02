@@ -317,6 +317,15 @@ Variables que lee `server.py`: `SHINJI_SOC_URL` (por defecto `http://localhost:8
 - **Seguridad:** guardar pide el código MFA. Las claves nunca vuelven al navegador: solo si están configuradas y sus últimos 4 caracteres.
 - **Solo en el `.env`:** `POSTGRES_*`, `DATABASE_URL` y `OLLAMA_HOST`. Mal puestos dejan la plataforma sin base de datos o sin IA, y no se podrían arreglar desde la propia página.
 
+### Tema del panel
+
+**Configuración > Apariencia > Tema del panel** (`UI_THEME`) cambia cómo se ve el panel para todos los usuarios, también en el inicio de sesión. No cambia lo que muestra ni cómo funciona. Al guardar, la página se recarga con el tema nuevo.
+
+- **Clásico** (`clasico`, por defecto): el de siempre, oscuro con acento azul.
+- **Evangelion** (`evangelion`): inspirado en los rótulos y las pantallas de la serie. Fondo negro con cuadrícula, títulos en una Mincho gruesa comprimida con el nombre de la sección en japonés, etiquetas y botones en mayúsculas estrechas, naranja para lo que se puede tocar, rojo de emergencia lleno para lo crítico y verde lima para lo que está bien. Esquinas rectas y una esquina naranja en cada panel.
+
+El tema Evangelion es una hoja de estilos aparte (`server/app/static/css/theme-evangelion.css`) que se carga solo si está elegido, junto con sus fuentes de Google Fonts (Shippori Mincho B1 y Archivo Narrow). La serie usa Matisse EB, una fuente comercial de Fontworks, así que no se incluye. No usa logos ni marcas de la serie.
+
 ## Notificaciones
 
 Por Telegram, ntfy o correo (SMTP); un canal sin datos no se usa. Avisan:

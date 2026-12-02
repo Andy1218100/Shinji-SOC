@@ -159,6 +159,12 @@ CATALOG: tuple[Field, ...] = (
     Field("PUBLIC_IP_REFRESH_HOURS", "public_ip_refresh_hours", "Revisar la IP publica cada", "Bloqueo de IPs", "int",
           "Con una IP de casa que cambia sola, menos horas la siguen mas de cerca. Si la consulta falla, reintenta "
           "en 10 minutos.", min=1, max=168, applies="Desde la proxima revision", unit="h", section="Lista blanca"),
+    Field("UI_THEME", "ui_theme", "Tema del panel", "Apariencia", "choice",
+          "Lo ven todos los usuarios, tambien en la pantalla de inicio de sesion. Evangelion: fondo negro, titulos "
+          "en una Mincho gruesa, naranja para lo que se puede tocar y rojo de emergencia para lo critico.",
+          choices=("clasico", "evangelion"),
+          choice_labels=("Clasico: oscuro, acento azul", "Evangelion: negro, naranja y rojo de emergencia"),
+          applies="Al recargar la pagina"),
     Field("VULN_SCAN_INTERVAL_SECONDS", "vuln_scan_interval_seconds", "Escaneo de vulnerabilidades cada", "Escaneos y alertas", "int",
           "Cada cuanto se revisan todos los hosts (ademas de cada inventario nuevo).",
           min=3600, max=604800, applies="Desde el proximo ciclo", unit="s"),

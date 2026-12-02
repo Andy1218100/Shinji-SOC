@@ -82,6 +82,9 @@ class Settings(BaseSettings):
     # public_ip_refresh_hours horas.
     allowlist_public_ip: bool = True
     public_ip_refresh_hours: int = 6
+    # Tema visual del panel: clasico (el de siempre) o evangelion
+    # (static/css/theme-evangelion.css, se carga solo si esta elegido).
+    ui_theme: str = "clasico"
     # Proxies y tuneles cuya IP no es la del visitante (ademas de Cloudflare,
     # que se reconoce solo): IPs o rangos separados por coma.
     trusted_proxies: str = "127.0.0.0/8, ::1"

@@ -23,7 +23,7 @@ Shinji SOC watches Linux servers (Debian, Ubuntu, Proxmox VE) from a web panel t
 - **Reports:** event lists as CSV or PDF, filtered by date, severity, host and status, with each server's availability; and a PDF report per incident with evidence, analysis, who responded and a timeline. See the [testing guide](docs/PRUEBAS.md) (Spanish).
 - **Notifications:** Telegram, ntfy or email.
 - **Accounts with mandatory MFA (TOTP):** second factor with an authenticator app (6-digit TOTP codes, RFC 6238); super admin, admin and read-only roles; single-use recovery codes.
-- **Operations:** HTTPS publishing through Cloudflare Tunnel (no open ports), automatic updates from GitHub for the panel and the agents (agents follow the panel's version), automatic backups, data retention and configuration from the panel itself.
+- **Operations:** HTTPS publishing through Cloudflare Tunnel (no open ports), automatic updates from GitHub for the panel and the agents (agents follow the panel's version), automatic backups, data retention and configuration from the panel itself, with an optional Evangelion-inspired visual theme.
 
 ## Requirements
 
