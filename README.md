@@ -8,9 +8,11 @@ Shinji SOC vigila servidores Linux (Debian, Ubuntu, Proxmox VE) desde un panel w
 
 ## Qué hace
 
-- **Monitoreo:** CPU, memoria, disco y red de cada servidor, con reglas de alerta por umbral.
-- **Detección de intrusos:** escaneos de rutas web, flood HTTP, fuerza bruta por SSH y en la web de Proxmox, inicios de sesión después de varios fallos, procesos sospechosos en cuentas de servicio (posibles webshells), puertos nuevos en escucha, conexiones salientes raras (posibles *reverse shells*) y conexiones a redes maliciosas conocidas (lista DROP de Spamhaus). Reconoce Cloudflare y los túneles: usa la IP real del visitante y nunca propone bloquear la de un proxy.
+- **Monitoreo y disponibilidad:** CPU, memoria, disco y red de cada servidor, con reglas de alerta por umbral. Un servidor que deja de reportar 3 minutos avisa como crítico, y el panel muestra su disponibilidad de los últimos 30 días.
+- **Detección de intrusos:** escaneos de rutas web, flood HTTP, fuerza bruta por SSH y en la web de Proxmox, inicios de sesión después de varios fallos, procesos sospechosos en cuentas de servicio (posibles webshells), puertos nuevos en escucha, conexiones salientes raras (posibles *reverse shells*) conexiones a redes maliciosas conocidas (lista DROP de Spamhaus) y accesos a rutas protegidas (como el instalador `/setup` de iTop). Reconoce Cloudflare y los túneles: usa la IP real del visitante y nunca propone bloquear la de un proxy.
 - **WAF opcional:** nginx con ModSecurity y las reglas OWASP CRS entre el túnel de Cloudflare y cada aplicación, con un comando (`shinji-soc-waf`). Arranca en modo solo detección; lo que detecta llega al panel. Ver la [guía del WAF](docs/WAF.md).
+- **SIEM:** recolecta eventos de logs web, WAF, journal (`sudo`, `su`, cuentas nuevas, grupos con privilegios, servicios caídos), conexiones y métricas; los normaliza y los correlaciona entre fuentes (por ejemplo, un login SSH desde una IP que antes atacó la web, o una cuenta con privilegios creada justo después de un login sospechoso).
+- **Reportes:** listado de eventos en CSV o PDF, filtrado por fechas, severidad, host y estado, con la disponibilidad de cada servidor; y un reporte en PDF de cada incidente con evidencia, análisis, quién respondió y línea de tiempo. Ver la [guía de pruebas](docs/PRUEBAS.md).
 - **Respuesta con aprobación:** cada evento trae una acción sugerida (bloquear la IP con fail2ban o terminar el proceso). Nada se ejecuta sin que un administrador lo apruebe.
 - **Mapa de ataques en vivo:** cada intento (login fallido por SSH o en Proxmox, petición detectada por el WAF, ruta de escáner) con su país, coloreado por servicio, con contadores de 1 minuto, 1 hora y 24 horas, ranking de IPs y países y una lista en vivo, al estilo del Attack Map de T-Pot. Usa la base gratuita GeoLite2 de MaxMind, en el propio servidor.
 - **Quién abrió cada puerto:** para un puerto nuevo o una conexión saliente rara, el agente dice qué programa fue, qué servicio de systemd o qué sesión SSH lo lanzó, qué usuario había iniciado sesión y de qué paquete es. La IA recomienda con eso, y la notificación sale después de su análisis. Un programa que normalmente abre puertos se marca como **proceso conocido**: sus eventos quedan como info en el historial, sin avisar.
@@ -18,7 +20,7 @@ Shinji SOC vigila servidores Linux (Debian, Ubuntu, Proxmox VE) desde un panel w
 - **IA local:** Ollama (`qwen2.5:3b`) explica eventos, alertas y vulnerabilidades en lenguaje simple, sin GPU ni servicios externos. Claude es opcional.
 - **Auditoría con Claude (MCP):** un servidor MCP permite que Claude Code o Claude Desktop revisen y corrijan los textos de la IA local con tu plan de Claude (sin API key de Anthropic) y con datos minimizados. Ver la [guía del servidor MCP](docs/MCP.md).
 - **Notificaciones:** Telegram, ntfy o correo.
-- **Cuentas con MFA obligatorio:** roles super admin, admin y solo lectura; códigos de respaldo de un solo uso.
+- **Cuentas con MFA obligatorio (TOTP):** segundo factor con una app de autenticación (códigos TOTP de 6 dígitos, RFC 6238); roles super admin, admin y solo lectura; códigos de respaldo de un solo uso.
 - **Operación:** publicación por HTTPS con Cloudflare Tunnel (sin abrir puertos), actualización automática desde GitHub del panel y de los agentes (que siguen la versión del panel), respaldos automáticos, retención de datos y configuración desde el propio panel.
 
 ## Requisitos

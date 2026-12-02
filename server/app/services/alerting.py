@@ -9,7 +9,7 @@ from app.models.alert import Alert, AlertRule
 from app.models.host import Host
 from app.models.metric import Metric
 from app.models.system_report import SystemReport
-from app.services import ai, notify
+from app.services import ai, availability, notify
 
 logger = logging.getLogger("alerting")
 
@@ -138,4 +138,9 @@ async def run_forever() -> None:
             await evaluate_once()
         except Exception:
             logger.exception("Falló un ciclo de evaluación de alertas")
+        try:
+            async with SessionLocal() as session:
+                await availability.check_once(session)
+        except Exception:
+            logger.exception("Falló la revisión de hosts sin reportar")
         await asyncio.sleep(settings.alert_eval_interval_seconds)

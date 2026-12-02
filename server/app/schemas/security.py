@@ -24,6 +24,8 @@ class SecurityEventOut(BaseModel):
     geo_lat: float | None
     geo_lon: float | None
     created_at: datetime
+    decided_by: str | None = None
+    decided_at: datetime | None = None
     # Del host y del comando que ejecuto la accion aprobada (si hubo): para
     # mostrar "IP bloqueada en AMP" o "fallo: ..." en vez de solo "approved".
     host_name: str | None = None

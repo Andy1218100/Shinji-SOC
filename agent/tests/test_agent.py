@@ -83,6 +83,52 @@ class AuthWatchTests(unittest.TestCase):
         self.assertIn("--after-cursor", run.call_args.args[0])
 
 
+class SystemEventTests(unittest.TestCase):
+    """Lineas reales de auth.log de Debian 13 (sudo 1.9.16, shadow, util-linux)."""
+
+    def parse(self, line):
+        return auth_watch.parse_message(line, NOW) or auth_watch.parse_system(line, NOW)
+
+    def test_sudo(self):
+        e = self.parse("sudo:   alumno : 3 incorrect password attempts ; PWD=/ ; USER=root ; COMMAND=/usr/bin/true")
+        self.assertEqual((e["kind"], e["user"], e["target"]), ("sudo_failure", "alumno", "root"))
+        self.assertIn("3 incorrect password attempts", e["detail"])
+        e = self.parse("sudo:  intruso : user NOT in sudoers ; PWD=/ ; USER=root ; COMMAND=/usr/bin/true")
+        self.assertIn("NOT in sudoers", e["detail"])
+        # La linea de PAM del mismo fallo no se cuenta (no es de Proxmox ni de sudo).
+        self.assertIsNone(self.parse("sudo: pam_unix(sudo:auth): authentication failure; logname= uid=1000 "
+                                     "euid=0 tty= ruser=alumno rhost=  user=alumno"))
+
+    def test_su_accounts_groups(self):
+        e = self.parse("su[4026]: FAILED SU (to root) alumno on none")
+        self.assertEqual((e["kind"], e["user"], e["target"]), ("su_failure", "alumno", "root"))
+        e = self.parse("useradd[3967]: new user: name=alumno, UID=1000, GID=1000, home=/home/alumno, shell=/bin/bash, from=none")
+        self.assertEqual((e["kind"], e["user"], e["detail"]), ("user_created", "alumno", "UID 1000, shell /bin/bash"))
+        e = self.parse("usermod[3978]: add 'alumno' to group 'sudo'")
+        self.assertEqual((e["kind"], e["target"]), ("group_added", "sudo"))
+        self.assertIsNone(self.parse("usermod[3978]: add 'alumno' to shadow group 'sudo'"))
+        e = self.parse("gpasswd[3987]: user alumno added by root to group demo")
+        self.assertEqual((e["kind"], e["user"], e["target"]), ("group_added", "alumno", "demo"))
+
+    def test_service_failed(self):
+        e = self.parse("nginx.service: Failed with result 'exit-code'.")
+        self.assertEqual((e["kind"], e["target"], e["detail"]), ("service_failed", "nginx.service", "exit-code"))
+        e = auth_watch.parse_system("Failed with result 'timeout'.", NOW, unit="php8.2-fpm.service")
+        self.assertEqual(e["target"], "php8.2-fpm.service")
+
+    def test_journal_systemd_only_pid1(self):
+        lines = "\n".join(json.dumps(r) for r in [
+            {"__CURSOR": "c1", "__REALTIME_TIMESTAMP": "1763294400000000", "SYSLOG_IDENTIFIER": "systemd", "_PID": "1",
+             "MESSAGE": "nginx.service: Failed with result 'exit-code'."},
+            {"__CURSOR": "c2", "__REALTIME_TIMESTAMP": "1763294401000000", "SYSLOG_IDENTIFIER": "systemd", "_PID": "900",
+             "MESSAGE": "app.service: Failed with result 'exit-code'."},
+        ])
+        result = subprocess.CompletedProcess(args=[], returncode=0, stdout=lines, stderr="")
+        with mock.patch.object(auth_watch.subprocess, "run", return_value=result):
+            logins, system = auth_watch.split(auth_watch._read_journal({}))
+        self.assertEqual((logins, [e["target"] for e in system]), ([], ["nginx.service"]))
+
+
 class ProcessWatchTests(unittest.TestCase):
     def trusted(self, cmd):
         parts = cmd.split()

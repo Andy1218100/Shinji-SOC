@@ -1,4 +1,4 @@
-from app.models.host import Host
+from app.models.host import Host, HostOutage
 from app.models.metric import Metric
 from app.models.alert import Alert, AlertRule
 from app.models.security import (AttackHit, BlockedIP, Command, HostListener, IngestedRequest, KnownProcess,
@@ -9,6 +9,7 @@ from app.models.user import MfaRecoveryCode, User
 
 __all__ = [
     "Host",
+    "HostOutage",
     "Metric",
     "Alert",
     "AlertRule",

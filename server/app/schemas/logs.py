@@ -58,6 +58,19 @@ class AuthEventBatchIn(BaseModel):
     entries: list[AuthEventIn] = Field(max_length=1000)
 
 
+class SystemEventIn(BaseModel):
+    """Evento del sistema leido del journal o de auth.log (agent/auth_watch.py)."""
+    ts: datetime | None = None
+    kind: str = Field(pattern="^(sudo_failure|su_failure|user_created|group_added|service_failed)$")
+    user: str | None = Field(default=None, max_length=64)
+    target: str | None = Field(default=None, max_length=128)
+    detail: str | None = Field(default=None, max_length=300)
+
+
+class SystemEventBatchIn(BaseModel):
+    entries: list[SystemEventIn] = Field(max_length=500)
+
+
 class ProcessEventIn(BaseModel):
     ts: datetime | None = None
     user: str

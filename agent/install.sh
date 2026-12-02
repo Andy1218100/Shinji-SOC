@@ -968,6 +968,16 @@ Formatos (OpenSSH auth.c):
 ("maximum authentication attempts exceeded" no se cuenta: sshd ya registra
 un "Failed ..." por cada intento y se contaria dos veces.)
 Proxmox (pvedaemon): "authentication failure; rhost=IP user=USER msg=..."
+
+Eventos del sistema (van aparte, a /api/v1/system-events/ingest), con los
+formatos tal como salen en Debian 13 y Ubuntu 24.04:
+  sudo:     "alumno : 3 incorrect password attempts ; PWD=/ ; USER=root ; COMMAND=/usr/bin/true"
+            "intruso : user NOT in sudoers ; PWD=/ ; USER=root ; COMMAND=/usr/bin/true"
+  su:       "FAILED SU (to root) alumno on pts/0"
+  useradd:  "new user: name=alumno, UID=1000, GID=1000, home=/home/alumno, shell=/bin/bash, from=none"
+  usermod/useradd -G: "add 'alumno' to group 'sudo'"
+  gpasswd:  "user alumno added by root to group sudo"
+  systemd:  "nginx.service: Failed with result 'exit-code'." (solo del journal, de PID 1)
 """
 
 import json
@@ -992,12 +1002,52 @@ MAX_ENTRIES_PER_POLL = 5000
 JOURNAL_MATCHES = [
     "_SYSTEMD_UNIT=ssh.service", "+", "_SYSTEMD_UNIT=sshd.service", "+",
     "SYSLOG_IDENTIFIER=sshd", "+", "SYSLOG_IDENTIFIER=sshd-session", "+",
-    "_SYSTEMD_UNIT=pvedaemon.service",
+    "_SYSTEMD_UNIT=pvedaemon.service", "+",
+    "SYSLOG_IDENTIFIER=sudo", "+", "SYSLOG_IDENTIFIER=su", "+", "SYSLOG_IDENTIFIER=useradd", "+",
+    "SYSLOG_IDENTIFIER=usermod", "+", "SYSLOG_IDENTIFIER=gpasswd", "+",
+    "SYSLOG_IDENTIFIER=systemd", "_PID=1",
 ]
 
 _SSH_RESULT = re.compile(r"\b(?P<result>Accepted|Failed) (?P<method>\S+) for (?:invalid user )?(?P<user>\S*) from (?P<ip>\S+) port \d+")
 _SSH_INVALID = re.compile(r"\bInvalid user (?P<user>\S*) from (?P<ip>\S+) port \d+")
 _PVE_FAILURE = re.compile(r"\bauthentication failure; rhost=(?P<ip>\S+) user=(?P<user>\S+) msg=")
+
+
+_SUDO_FAIL = re.compile(r"(?P<user>\S+) : (?P<reason>\d+ incorrect password attempts?|user NOT in sudoers"
+                        r"|user NOT authorized on host|command not allowed)\b")
+_SUDO_TARGET = re.compile(r"\bUSER=(?P<target>\S+)")
+_SUDO_COMMAND = re.compile(r"\bCOMMAND=(?P<command>.*)$")
+_SU_FAIL = re.compile(r"\bFAILED SU \(to (?P<target>\S+)\) (?P<user>\S+) on ")
+_NEW_USER = re.compile(r"\bnew user: name=(?P<user>[^,\s]+), UID=(?P<uid>\d+)(?:.*?shell=(?P<shell>[^,\s]+))?")
+_ADD_GROUP = re.compile(r"\badd '(?P<user>[^']+)' to group '(?P<group>[^']+)'")
+_GPASSWD_ADD = re.compile(r"\buser (?P<user>\S+) added by (?P<by>\S+) to group (?P<group>\S+)")
+_UNIT_FAILED = re.compile(r"(?:^|: )(?:(?P<unit>[\w@.:-]+\.\w+): )?Failed with result '(?P<result>[^']+)'")
+
+
+def parse_system(message: str, ts: datetime, unit: str | None = None) -> dict | None:
+    """Evento del sistema (sudo, su, cuentas, grupos, servicios) o None."""
+    base = {"ts": ts.isoformat()}
+    if m := _SUDO_FAIL.search(message):
+        target = _SUDO_TARGET.search(message)
+        command = _SUDO_COMMAND.search(message)
+        return {**base, "kind": "sudo_failure", "user": m["user"][:64],
+                "target": target["target"][:64] if target else None,
+                "detail": (m["reason"] + (f"; comando {command['command'].strip()}" if command else ""))[:300]}
+    if m := _SU_FAIL.search(message):
+        return {**base, "kind": "su_failure", "user": m["user"][:64], "target": m["target"][:64], "detail": None}
+    if m := _NEW_USER.search(message):
+        return {**base, "kind": "user_created", "user": m["user"][:64], "target": None,
+                "detail": f"UID {m['uid']}" + (f", shell {m['shell']}" if m["shell"] else "")}
+    if m := _ADD_GROUP.search(message):
+        return {**base, "kind": "group_added", "user": m["user"][:64], "target": m["group"][:64], "detail": None}
+    if m := _GPASSWD_ADD.search(message):
+        return {**base, "kind": "group_added", "user": m["user"][:64], "target": m["group"][:64],
+                "detail": f"agregado por {m['by']}"[:300]}
+    if m := _UNIT_FAILED.search(message):
+        name = m["unit"] or unit
+        if name:
+            return {**base, "kind": "service_failed", "user": None, "target": name[:128], "detail": m["result"][:300]}
+    return None
 
 
 def _clean_ip(ip: str) -> str:
@@ -1073,7 +1123,12 @@ def _read_journal(state: dict) -> list[dict]:
             ts = datetime.fromtimestamp(int(rec["__REALTIME_TIMESTAMP"]) / 1_000_000, tz=timezone.utc)
         except (KeyError, ValueError):
             ts = datetime.now(timezone.utc)
-        parsed = parse_message(_message_text(rec.get("MESSAGE")), ts)
+        message = _message_text(rec.get("MESSAGE"))
+        parsed = parse_message(message, ts)
+        # De systemd solo los de PID 1 (los servicios del sistema, no los de
+        # la sesion de cada usuario).
+        if parsed is None and (rec.get("SYSLOG_IDENTIFIER") != "systemd" or str(rec.get("_PID")) == "1"):
+            parsed = parse_system(message, ts, rec.get("UNIT"))
         if parsed:
             entries.append(parsed)
     return entries
@@ -1095,7 +1150,7 @@ def _read_auth_log(state: dict) -> list[dict]:
         for line in fh:
             # Se lee cada 15 s: la hora de llegada alcanza y evita parsear
             # los distintos formatos de fecha de rsyslog.
-            parsed = parse_message(line, now)
+            parsed = parse_message(line, now) or parse_system(line, now)
             if parsed:
                 entries.append(parsed)
         state["auth_log"] = {"inode": inode, "offset": fh.tell()}
@@ -1103,10 +1158,17 @@ def _read_auth_log(state: dict) -> list[dict]:
 
 
 def read_new_entries(source: str) -> list[dict]:
+    """Logins (SSH/Proxmox) y eventos del sistema mezclados; los del sistema
+    tienen la clave "kind" (ver split)."""
     state = _load_state()
     entries = _read_journal(state) if source == "journal" else _read_auth_log(state)
     _save_state(state)
     return entries
+
+
+def split(entries: list[dict]) -> tuple[list[dict], list[dict]]:
+    """(logins, eventos del sistema)."""
+    return [e for e in entries if "kind" not in e], [e for e in entries if "kind" in e]
 SHINJISOC_EMBED_6_EOF
 
 mkdir -p "$(dirname "$INSTALL_DIR/log_tailer.py")"
@@ -1343,10 +1405,16 @@ async def auth_loop(client: httpx.AsyncClient, base_url: str, headers: dict) -> 
     logger.info("Vigilando logins SSH/Proxmox desde %s", source)
     while True:
         try:
-            entries = await asyncio.to_thread(auth_watch.read_new_entries, source)
+            entries, system = auth_watch.split(await asyncio.to_thread(auth_watch.read_new_entries, source))
             for start in range(0, len(entries), 1000):
                 resp = await client.post(
                     f"{base_url}/api/v1/auth-events/ingest", json={"entries": entries[start:start + 1000]}, headers=headers
+                )
+                resp.raise_for_status()
+            # sudo, su, cuentas y grupos nuevos, servicios caidos (ver auth_watch).
+            for start in range(0, len(system), 500):
+                resp = await client.post(
+                    f"{base_url}/api/v1/system-events/ingest", json={"entries": system[start:start + 500]}, headers=headers
                 )
                 resp.raise_for_status()
         except Exception:

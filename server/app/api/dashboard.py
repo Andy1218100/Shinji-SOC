@@ -1,4 +1,5 @@
 import os
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse
@@ -10,10 +11,11 @@ from app.api.deps import get_current_user, require_admin, require_superadmin
 from app.services import first_run
 from app.core.db import get_db
 from app.models.alert import Alert
-from app.models.host import Host
+from app.models.host import Host, HostOutage
 from app.models.metric import Metric
 from app.models.user import User
-from app.services import geoip
+from app.core.config import settings
+from app.services import availability, geoip
 
 router = APIRouter(tags=["dashboard"])
 templates = Jinja2Templates(directory="app/templates")
@@ -51,8 +53,12 @@ def host_status(metric: Metric | None) -> str:
 async def index(request: Request, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
     hosts = (await db.execute(select(Host).order_by(Host.name))).scalars().all()
 
+    now = datetime.now(timezone.utc)
+    since, _ = availability.last_days(30, now)
     latest_by_host = {}
     status_by_host = {}
+    offline_by_host = {}
+    uptime_by_host = {}
     for host in hosts:
         metric = (
             await db.execute(
@@ -60,12 +66,23 @@ async def index(request: Request, db: AsyncSession = Depends(get_db), user: User
             )
         ).scalar_one_or_none()
         latest_by_host[host.id] = metric
-        status_by_host[host.id] = host_status(metric)
+        offline = availability.is_offline(host.last_seen, now, settings.host_offline_seconds)
+        offline_by_host[host.id] = offline
+        # Sin reportar manda sobre las metricas: las ultimas ya no son actuales.
+        status_by_host[host.id] = "crit" if offline else host_status(metric)
+        uptime_by_host[host.id] = (await availability.uptime(db, host, since, now))["percent"]
 
     alerts = (
         await db.execute(select(Alert).where(Alert.status == "firing").order_by(Alert.triggered_at.desc()))
     ).scalars().all()
     host_name_by_id = {host.id: host.name for host in hosts}
+    outages = [
+        {"host": host_name_by_id.get(o.host_id, o.host_id), "started_at": o.started_at,
+         "ago": availability.duration_text((now - o.started_at).total_seconds())}
+        for o in (await db.execute(
+            select(HostOutage).where(HostOutage.ended_at.is_(None)).order_by(HostOutage.started_at)
+        )).scalars().all()
+    ]
 
     return templates.TemplateResponse(
         "index.html",
@@ -74,6 +91,10 @@ async def index(request: Request, db: AsyncSession = Depends(get_db), user: User
             "hosts": hosts,
             "latest": latest_by_host,
             "status_by_host": status_by_host,
+            "offline_by_host": offline_by_host,
+            "uptime_by_host": uptime_by_host,
+            "outages": outages,
+            "causes": availability.CAUSES,
             "alerts": alerts,
             "host_name_by_id": host_name_by_id,
             "active_nav": "monitoreo",

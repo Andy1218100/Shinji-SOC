@@ -277,8 +277,20 @@ def _event_facts(e: SecurityEvent, hosts, aliases) -> dict:
                       "tipos_de_ataque": d.get("attack_types"),
                       "reglas": [scrub_event_text(str(r)[:120], hosts, aliases) for r in (d.get("top_rules") or [])[:6]],
                       "ruta_ejemplo": scrub_event_text(str(d.get("sample_uri") or "")[:CMDLINE_CHARS], hosts, aliases)})
+    elif e.kind == "correlated_login":
+        facts.update({"servicio": d.get("service"), "metodo": d.get("method"),
+                      "usuario_es_root": str(d.get("user") or "").split("@")[0] == "root",
+                      "antes_desde_esa_ip": d.get("antes"), "horas": d.get("horas")})
+    elif e.kind in ("sudo_failure", "su_failure", "user_created", "privilege_granted", "service_failed"):
+        facts.update({"objetivo": scrub_event_text(str(d.get("target") or ""), hosts, aliases) or None,
+                      "detalle": scrub_event_text(str(d.get("info") or "")[:CMDLINE_CHARS], hosts, aliases) or None,
+                      "veces": d.get("veces"), "sin_permiso_de_sudo": d.get("sin_permiso"), "uid_0": d.get("uid_0"),
+                      "correlacion": d.get("correlacion")})
+        facts = {k: v for k, v in facts.items() if v not in (None, "")}
     elif "path" in d:
         facts.update({"ruta": scrub_event_text(str(d.get("path"))[:CMDLINE_CHARS], hosts, aliases), "metodo": d.get("method")})
+        if e.kind == "protected_path":
+            facts.update({"ruta_protegida": d.get("rule"), "codigo_respuesta": d.get("status_code")})
     else:
         facts.update({k: v for k, v in d.items() if k in ("requests_in_window", "not_found_in_window", "window_seconds")})
     if d.get("lista_de_amenazas"):

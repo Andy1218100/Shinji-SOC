@@ -302,7 +302,7 @@ table.data tbody tr:hover {
 .events-table .row-actions {
   flex-wrap: wrap;
 }
-.events-table button.sm {
+.events-table button.sm, .events-table .btn.sm {
   white-space: nowrap;
 }
 .vulns-table {
@@ -577,16 +577,16 @@ button.danger {
 button.danger:hover {
   background: var(--crit-bg);
 }
-button.ghost {
+button.ghost, .btn.ghost {
   background: transparent;
   border-color: transparent;
   color: var(--text-secondary);
 }
-button.ghost:hover {
+button.ghost:hover, .btn.ghost:hover {
   background: var(--surface-2);
   color: var(--text-primary);
 }
-button.sm {
+button.sm, .btn.sm {
   padding: 4px 10px;
   font-size: var(--text-xs);
 }
@@ -599,7 +599,7 @@ button.sm {
 /* Inputs — every native control carries the same surface, so no field
    ships with the browser's default gray. */
 input[type="text"], input[type="password"], input[type="number"], input[type="search"],
-input[type="email"], input[type="url"], select, textarea {
+input[type="email"], input[type="url"], input[type="date"], select, textarea {
   font-family: inherit;
   font-size: var(--text-sm);
   background: var(--surface-2);
@@ -613,7 +613,7 @@ input::placeholder, textarea::placeholder {
   color: var(--text-muted);
 }
 input[type="text"]:focus, input[type="password"]:focus, input[type="number"]:focus, input[type="search"]:focus,
-input[type="email"]:focus, input[type="url"]:focus, select:focus, textarea:focus {
+input[type="email"]:focus, input[type="url"]:focus, input[type="date"]:focus, select:focus, textarea:focus {
   outline: 2px solid var(--accent);
   outline-offset: -1px;
   border-color: var(--accent);
@@ -1331,3 +1331,18 @@ table.data .num { text-align: right; font-variant-numeric: tabular-nums; width: 
   .live-dot.on, .feed-new, .origin-pulse, .impact-pulse { animation: none; }
 }
 .nowrap { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Reportes (Seguridad) */
+.report-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+.report-form label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}

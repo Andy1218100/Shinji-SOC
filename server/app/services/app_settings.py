@@ -116,6 +116,11 @@ CATALOG: tuple[Field, ...] = (
     Field("IDS_404_THRESHOLD", "ids_404_threshold", "Errores 404 para marcar escaneo", "Deteccion de intrusos", "int",
           "Respuestas 404 a una misma IP dentro de la ventana para generar un evento.", min=3, max=100000,
           unit="errores", section="Peticiones HTTP"),
+    Field("PROTECTED_PATHS", "protected_paths", "Rutas protegidas", "Deteccion de intrusos", "str",
+          "Rutas web que nadie de afuera deberia abrir, separadas por coma: cualquier peticion es un evento critico, "
+          "con la IP y si el servidor la sirvio. Valen en cualquier nivel (/setup cubre /itop/setup/). "
+          "Ej. para iTop: /setup",
+          optional=True, section="Peticiones HTTP"),
     Field("SSH_FAIL_THRESHOLD", "ssh_fail_threshold", "Logins fallidos para marcar fuerza bruta", "Deteccion de intrusos", "int",
           "Intentos fallidos de SSH o de la web de Proxmox desde una misma IP, dentro de la ventana de logins.", min=3, max=1000,
           unit="intentos", section="Logins (SSH y web de Proxmox)"),
@@ -135,6 +140,9 @@ CATALOG: tuple[Field, ...] = (
     Field("ALERT_EVAL_INTERVAL_SECONDS", "alert_eval_interval_seconds", "Evaluacion de alertas cada", "Escaneos y alertas", "int",
           "Cada cuanto se comparan las metricas con las reglas de alerta.", min=10, max=3600, applies="Desde el proximo ciclo",
           unit="s"),
+    Field("HOST_OFFLINE_SECONDS", "host_offline_seconds", "Host sin reportar tras", "Escaneos y alertas", "int",
+          "El agente manda metricas cada 15 s. Si un host pasa este tiempo sin mandar, se avisa como critico y cuenta como caida en la disponibilidad; al volver, otro aviso.",
+          min=60, max=86400, applies="Desde el proximo ciclo", unit="s"),
     Field("RETENTION_METRICS_DAYS", "retention_metrics_days", "Metricas", "Retencion de datos", "int",
           "CPU, memoria, disco y red de los hosts. Los graficos llegan hasta 30 dias: con menos, el rango de 30 dias queda incompleto. Despues de 7 dias se guardan comprimidas.",
           min=1, max=3650, applies="En la proxima purga diaria", unit="d"),

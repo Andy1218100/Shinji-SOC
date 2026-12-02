@@ -81,10 +81,16 @@ async def auth_loop(client: httpx.AsyncClient, base_url: str, headers: dict) -> 
     logger.info("Vigilando logins SSH/Proxmox desde %s", source)
     while True:
         try:
-            entries = await asyncio.to_thread(auth_watch.read_new_entries, source)
+            entries, system = auth_watch.split(await asyncio.to_thread(auth_watch.read_new_entries, source))
             for start in range(0, len(entries), 1000):
                 resp = await client.post(
                     f"{base_url}/api/v1/auth-events/ingest", json={"entries": entries[start:start + 1000]}, headers=headers
+                )
+                resp.raise_for_status()
+            # sudo, su, cuentas y grupos nuevos, servicios caidos (ver auth_watch).
+            for start in range(0, len(system), 500):
+                resp = await client.post(
+                    f"{base_url}/api/v1/system-events/ingest", json={"entries": system[start:start + 500]}, headers=headers
                 )
                 resp.raise_for_status()
         except Exception:

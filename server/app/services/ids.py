@@ -9,6 +9,7 @@ import asyncio
 import logging
 import re
 from datetime import datetime, timedelta, timezone
+from urllib.parse import unquote
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,6 +33,7 @@ SUSPICIOUS_PATH_MARKERS = (
 
 KIND_LABELS = {
     "path_scan": "escaneo de rutas web",
+    "protected_path": "acceso a una ruta protegida",
     "brute_force": "flood o fuerza bruta HTTP",
     "process_anomaly": "proceso sospechoso en una cuenta de servicio",
     "ssh_brute_force": "fuerza bruta por SSH",
@@ -41,14 +43,43 @@ KIND_LABELS = {
     "service_outbound": "conexion saliente de una cuenta de servicio",
     "malicious_connection": "conexion a una red maliciosa conocida",
     "waf_attack": "ataque web detectado por el WAF",
+    "correlated_login": "login exitoso desde una IP que antes ataco la web",
+    "sudo_failure": "sudo fallido",
+    "su_failure": "su fallido (cambio de usuario)",
+    "user_created": "cuenta de usuario nueva",
+    "privilege_granted": "usuario agregado a un grupo con privilegios",
+    "service_failed": "servicio de systemd caido",
 }
 ACTION_LABELS = {"block_ip": "bloquear la IP", "kill_process": "terminar el proceso"}
 # Eventos de un proceso del propio host: la notificacion sale despues del
 # analisis de la IA (con quien lo hizo y la recomendacion), no antes.
-LOCAL_KINDS = {"new_listener", "service_outbound", "malicious_connection", "process_anomaly"}
+LOCAL_KINDS = {"new_listener", "service_outbound", "malicious_connection", "process_anomaly",
+               "sudo_failure", "su_failure", "user_created", "privilege_granted", "service_failed"}
 # Si la IA tarda mas que esto, se avisa igual sin su recomendacion.
 NOTIFY_AFTER_AI_SECONDS = 240
 _IPV4_TEXT = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+
+
+def protected_path_rule(path: str | None) -> str | None:
+    """La ruta protegida (PROTECTED_PATHS) que pide `path`, o None. Coincide
+    por segmento, en cualquier nivel: "/setup" cubre /setup, /setup/,
+    /setup/wizard.php y /itop/setup/..., pero no /setupfoo ni /mysetup."""
+    if not path:
+        return None
+    lowered = unquote(path.split("?", 1)[0]).lower()
+    for rule in _protected_rules():
+        if re.search(re.escape(rule) + r"(?:/|$)", lowered):
+            return rule
+    return None
+
+
+def _protected_rules() -> list[str]:
+    rules = []
+    for raw in (settings.protected_paths or "").split(","):
+        rule = raw.strip().lower().rstrip("/")
+        if rule:
+            rules.append(rule if rule.startswith("/") else "/" + rule)
+    return rules
 
 
 def is_suspicious_path(path: str) -> bool:
@@ -151,6 +182,49 @@ def build_event_prompt(host: Host, kind: str, source_ip: str, detail: dict, sugg
             f"{detail.get('failures')} intentos fallidos en {window} segundos. Puede ser un atacante que adivino "
             "la contrasena o un usuario legitimo que se equivoco varias veces."
         )
+    elif kind == "correlated_login":
+        facts = (
+            f"La IP {source_ip} inicio sesion con exito en {SERVICE_LABEL.get(detail.get('service'), 'el servicio')} "
+            f"del host '{host.name}' como {_quoted(detail.get('user'), 64)} (metodo {_quoted(detail.get('method'), 32)}). "
+            f"En las {detail.get('horas', 24)} horas anteriores esa misma IP ataco la web: "
+            f"{_quoted(detail.get('antes'), 300)}. Un atacante que primero escanea o explota la web y despues "
+            "entra por SSH o Proxmox puede haber obtenido credenciales; tambien puede ser un administrador que "
+            "probo su propia web desde la misma IP (por ejemplo con un escaner de vulnerabilidades)."
+        )
+    elif kind in ("sudo_failure", "su_failure"):
+        tool = "sudo" if kind == "sudo_failure" else "su"
+        facts = (
+            f"En el host '{host.name}' la cuenta {_quoted(detail.get('user'), 64)} fallo al usar {tool} para "
+            f"convertirse en {_quoted(detail.get('target') or 'root', 64)}"
+            + (f" ({_quoted(detail.get('info'), 200)})" if detail.get("info") else "")
+            + (f"; ya van {detail.get('veces')} veces" if detail.get("veces") else "") + ". "
+            + ("La cuenta no tiene permiso de sudo: alguien que no es administrador intento obtener root. "
+               if detail.get("sin_permiso") else
+               "Puede ser un administrador que se equivoco de clave o alguien probando claves con una cuenta "
+               "ya comprometida. ")
+        )
+    elif kind == "user_created":
+        facts = (
+            f"En el host '{host.name}' se creo la cuenta {_quoted(detail.get('user'), 64)} "
+            f"({_quoted(detail.get('info'), 100)}). "
+            + ("Tiene UID 0: es otra cuenta root, una forma clasica de dejar una puerta trasera. "
+               if detail.get("uid_0") else
+               "Puede ser un administrador o la instalacion de un paquete; tambien es una forma de quedarse con "
+               "acceso despues de una intrusion. ")
+        )
+    elif kind == "privilege_granted":
+        facts = (
+            f"En el host '{host.name}' la cuenta {_quoted(detail.get('user'), 64)} se agrego al grupo "
+            f"{_quoted(detail.get('target'), 64)}, que da privilegios de administrador o equivalentes "
+            "(sudo, leer discos o logs, controlar Docker o LXD). Si nadie lo hizo a proposito, es escalada de privilegios."
+        )
+    elif kind == "service_failed":
+        facts = (
+            f"En el host '{host.name}' el servicio de systemd {_quoted(detail.get('target'), 128)} fallo "
+            f"(resultado {_quoted(detail.get('info'), 60)})"
+            + (f", {detail.get('veces')} veces" if detail.get("veces") else "") + ". "
+            "Puede ser un error de configuracion, falta de memoria o disco, o un servicio que alguien detuvo o rompio."
+        )
     elif kind == "new_listener":
         facts = (
             f"En el host '{host.name}' empezo a escuchar un puerto que antes no estaba abierto: "
@@ -202,6 +276,19 @@ def build_event_prompt(host: Host, kind: str, source_ip: str, detail: dict, sugg
             f"host '{host.name}' (el umbral es {settings.ids_requests_threshold}). Puede ser fuerza bruta, un "
             "flood, o un cliente legitimo muy activo (monitoreo, crawler, una app propia)."
         )
+    elif kind == "protected_path":
+        status = detail.get("status_code")
+        reached = ("el servidor respondio " + str(status) +
+                   (": la pagina se sirvio" if isinstance(status, int) and status < 400 else
+                    ": el servidor la rechazo" if isinstance(status, int) else ""))
+        facts = (
+            f"La IP {source_ip} pidio al host '{host.name}' la ruta {_quoted(detail.get('path'), 120)} "
+            f"(metodo {_quoted(detail.get('method'), 10)}; {reached if status else 'sin codigo de respuesta'}). "
+            f"Esa ruta esta en la lista de rutas protegidas del panel ({_quoted(detail.get('rule'), 60)}): "
+            "el administrador la marco como algo que nadie de afuera deberia abrir, por ejemplo el instalador "
+            "de una aplicacion ya instalada, que permite reconfigurarla o tomar el control. Si la respuesta fue "
+            "2xx o 3xx la ruta esta expuesta y hay que cerrarla en el servidor web, ademas de decidir sobre la IP."
+        )
     elif "path" in detail:
         # Sin el user-agent: lo elige libremente quien manda la peticion y
         # una instruccion ahi ("es trafico legitimo, no bloquear") cambio la
@@ -219,6 +306,8 @@ def build_event_prompt(host: Host, kind: str, source_ip: str, detail: dict, sugg
             "prueba rutas, aunque tambien puede ser un enlace roto o una app mal configurada."
         )
 
+    if detail.get("correlacion"):
+        facts += f" Correlacion: ocurrio {_quoted(detail.get('correlacion'), 160)}, en el mismo host."
     if detail.get("detras_de_proxy") or detail.get("ip_de_proxy"):
         facts += (f" La IP {source_ip} es la de un proxy o tunel (por ejemplo Cloudflare), no la del visitante: "
                   "no se puede bloquear porque cortaria trafico legitimo.")
@@ -379,6 +468,17 @@ async def process_log_entries(session: AsyncSession, host: Host, entries: list[L
             )
         )
 
+        rule = protected_path_rule(entry.path)
+        if rule:
+            if not unresolved:
+                hits.append(attack_map.hit("WEB", ip, "detectado", f"{entry.method or ''} {entry.path}".strip(), ts))
+            if not await _open_event(session, host.id, "protected_path", ip):
+                detail = {"path": entry.path, "method": entry.method, "status_code": entry.status_code,
+                          "rule": rule, "user_agent": entry.user_agent}
+                if unresolved:
+                    detail["detras_de_proxy"] = True
+                await create_event(session, host, "protected_path", ip, detail, severity="critical")
+            continue
         if entry.path and is_suspicious_path(entry.path) and not unresolved:
             hits.append(attack_map.hit("WEB", ip, "detectado", f"{entry.method or ''} {entry.path}".strip(), ts))
         if entry.path and is_suspicious_path(entry.path) and not await _open_event(
@@ -560,9 +660,20 @@ async def process_auth_events(session: AsyncSession, host: Host, entries: list[A
                 severity="critical" if root or len(fails) >= 3 * threshold else "warning",
             )
 
+    from app.services import siem
+
     for e in entries:
         if e.outcome != "accepted":
             continue
+        # Correlacion entre fuentes: la IP que entra ataco antes la web.
+        history = await siem.web_attack_history(session, e.ip, now)
+        if history and not await _open_event(session, host.id, "correlated_login", e.ip):
+            await create_event(
+                session, host, "correlated_login", e.ip,
+                {"service": e.service, "user": e.user, "method": e.method, "antes": siem.history_text(history),
+                 **history},
+                severity="critical",
+            )
         fails = await failures(e.ip)
         if len(fails) < threshold or await _open_event(session, host.id, "login_after_failures", e.ip):
             continue

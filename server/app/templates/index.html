@@ -75,7 +75,7 @@
   {% if hosts %}
   <table class="data" id="hosts-table">
     <thead>
-      <tr><th>Host</th><th>CPU</th><th>Mem</th><th>Disco</th><th>Load1</th><th>Visto</th><th></th></tr>
+      <tr><th>Host</th><th>CPU</th><th>Mem</th><th>Disco</th><th>Load1</th><th>Visto</th><th title="Porcentaje del tiempo que reporto en los ultimos 30 dias">Disp. 30 d</th><th></th></tr>
     </thead>
     <tbody>
       {% for host in hosts %}
@@ -92,7 +92,12 @@
         <td>{{ "%.1f"|format(m.mem_percent) if m and m.mem_percent is not none else "-" }}%</td>
         <td>{{ "%.1f"|format(m.disk_percent) if m and m.disk_percent is not none else "-" }}%</td>
         <td>{{ m.load1 if m and m.load1 is not none else "-" }}</td>
-        <td>{{ host.last_seen.strftime("%d/%m %H:%M") if host.last_seen else "nunca" }}</td>
+        <td>
+          {% if offline_by_host.get(host.id) %}<span class="status crit">Sin reportar</span> · {% endif %}
+          {{ host.last_seen.strftime("%d/%m %H:%M") if host.last_seen else "nunca" }}
+        </td>
+        {% set up = uptime_by_host.get(host.id) %}
+        <td>{{ "%.2f"|format(up) ~ "%" if up is not none else "-" }}</td>
         <td>
           {% if user.is_admin %}
           <button class="sm danger" data-delete-host="{{ host.id }}" data-host-name="{{ host.name }}">Eliminar</button>
@@ -148,7 +153,7 @@ function addHostRow(host) {
   if (!table) {
     document.getElementById('hosts-panel').insertAdjacentHTML('beforeend', `
       <table class="data" id="hosts-table">
-        <thead><tr><th>Host</th><th>CPU</th><th>Mem</th><th>Disco</th><th>Load1</th><th>Visto</th><th></th></tr></thead>
+        <thead><tr><th>Host</th><th>CPU</th><th>Mem</th><th>Disco</th><th>Load1</th><th>Visto</th><th title="Porcentaje del tiempo que reporto en los ultimos 30 dias">Disp. 30 d</th><th></th></tr></thead>
         <tbody></tbody>
       </table>`);
     table = document.getElementById('hosts-table');
@@ -157,7 +162,7 @@ function addHostRow(host) {
   table.querySelector('tbody').insertAdjacentHTML('beforeend', `
     <tr data-host-row="${host.id}">
       <td><a class="status idle" href="/hosts/${host.id}"><span class="dot idle"></span>${host.name}</a></td>
-      <td>-%</td><td>-%</td><td>-%</td><td>-</td><td>nunca</td>
+      <td>-%</td><td>-%</td><td>-%</td><td>-</td><td>nunca</td><td>-</td>
       <td><button class="sm danger" data-delete-host="${host.id}" data-host-name="${host.name}">Eliminar</button></td>
     </tr>`);
   wireDeleteHostButtons();
@@ -267,10 +272,18 @@ form.addEventListener('submit', async (event) => {
 
 <section class="panel">
   <h2>Alertas activas</h2>
-  {% if alerts %}
+  {% if alerts or outages %}
   <table class="data">
     <thead><tr><th>Host</th><th>Valor</th><th>Disparada</th><th>Resumen IA</th></tr></thead>
     <tbody>
+      {% for o in outages %}
+      <tr>
+        <td>{{ o.host }}</td>
+        <td><span class="status crit">Sin reportar</span></td>
+        <td>{{ o.started_at.strftime("%d/%m %H:%M") }}</td>
+        <td>No manda datos al panel hace {{ o.ago }}: {{ causes }}.</td>
+      </tr>
+      {% endfor %}
       {% for a in alerts %}
       <tr>
         <td>{{ host_name_by_id.get(a.host_id, a.host_id) }}</td>

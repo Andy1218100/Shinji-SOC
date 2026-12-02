@@ -1,19 +1,20 @@
 import asyncio
 import json
-from datetime import datetime, timezone
+import uuid
+from datetime import date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
-from sqlalchemy import select
+from fastapi.responses import Response, StreamingResponse
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, require_admin
 from app.core.db import get_db
 from app.models.host import Host
-from app.models.security import BlockedIP, Command, KnownProcess, SecurityEvent
+from app.models.security import AttackHit, BlockedIP, Command, KnownProcess, SecurityEvent
 from app.models.user import User
 from app.schemas.security import AllowProcessRequest, BlockedIPOut, KnownProcessOut, SecurityEventOut
-from app.services import attack_map, auth, geoip, known_processes
+from app.services import attack_map, auth, availability, geoip, known_processes, reports
 from app.services.attack_map import attack_hits_bus
 from app.services.event_bus import security_events_bus
 
@@ -134,6 +135,7 @@ async def allow_security_event(event_id: str, payload: AllowProcessRequest, db: 
         if e is event or (known_processes.rule_matches(rule, e.host_id, e.kind, e.detail or {})
                           and not known_processes.signals(e.kind, e.detail or {})[0]):
             e.severity, e.status, e.suggested_action = "info", "allowed", None
+            e.decided_by, e.decided_at = admin.username, datetime.now(timezone.utc)
             e.detail = {**(e.detail or {}), "proceso_conocido": known_processes.rule_text(rule)}
             changed += 1
     await db.commit()
@@ -165,8 +167,9 @@ async def delete_known_process(rule_id: str, db: AsyncSession = Depends(get_db))
     return {"status": "ok"}
 
 
-@router.post("/security-events/{event_id}/approve", dependencies=[Depends(require_admin)])
-async def approve_security_event(event_id: str, db: AsyncSession = Depends(get_db)):
+@router.post("/security-events/{event_id}/approve")
+async def approve_security_event(event_id: str, db: AsyncSession = Depends(get_db),
+                                 admin: User = Depends(require_admin)):
     event = (
         await db.execute(select(SecurityEvent).where(SecurityEvent.id == event_id))
     ).scalar_one_or_none()
@@ -190,18 +193,21 @@ async def approve_security_event(event_id: str, db: AsyncSession = Depends(get_d
     )
     db.add(command)
     event.status = "approved"
+    event.decided_by, event.decided_at = admin.username, datetime.now(timezone.utc)
     await db.commit()
     return {"status": "ok", "command_id": str(command.id)}
 
 
-@router.post("/security-events/{event_id}/dismiss", dependencies=[Depends(require_admin)])
-async def dismiss_security_event(event_id: str, db: AsyncSession = Depends(get_db)):
+@router.post("/security-events/{event_id}/dismiss")
+async def dismiss_security_event(event_id: str, db: AsyncSession = Depends(get_db),
+                                 admin: User = Depends(require_admin)):
     event = (
         await db.execute(select(SecurityEvent).where(SecurityEvent.id == event_id))
     ).scalar_one_or_none()
     if event is None:
         raise HTTPException(status_code=404, detail="Evento no encontrado")
     event.status = "dismissed"
+    event.decided_by, event.decided_at = admin.username, datetime.now(timezone.utc)
     await db.commit()
     return {"status": "ok"}
 
@@ -232,3 +238,124 @@ async def unblock_ip(blocked_id: str, db: AsyncSession = Depends(get_db)):
     blocked.unblocked_at = datetime.now(timezone.utc)
     await db.commit()
     return {"status": "ok", "command_id": str(command.id)}
+
+
+# ------------------------------------------------------------------ reportes
+
+def _uuid_or_none(value: str | None, what: str) -> uuid.UUID | None:
+    if not value:
+        return None
+    try:
+        return uuid.UUID(value)
+    except ValueError:
+        raise HTTPException(status_code=400, detail=f"{what} invalido")
+
+
+async def _latest_commands(db: AsyncSession, event_ids) -> dict:
+    if not event_ids:
+        return {}
+    rows = (await db.execute(select(Command).where(Command.security_event_id.in_(event_ids))
+                             .order_by(Command.created_at))).scalars().all()
+    return {c.security_event_id: c for c in rows}  # el ultimo gana
+
+
+async def _export(db, since, until, min_severity, host_id, status, tz_name):
+    tz = reports.zone(tz_name)
+    start, end = reports.period(since, until, tz)
+    if start >= end:
+        raise HTTPException(status_code=400, detail="La fecha de inicio es posterior a la de fin")
+    host_uuid = _uuid_or_none(host_id, "Host")
+    stmt = select(SecurityEvent).where(SecurityEvent.created_at >= start, SecurityEvent.created_at < end)
+    if host_uuid:
+        stmt = stmt.where(SecurityEvent.host_id == host_uuid)
+    if status:
+        stmt = stmt.where(SecurityEvent.status == status)
+    if min_severity:
+        stmt = stmt.where(SecurityEvent.severity.in_(
+            [s for s, n in reports.SEVERITY_ORDER.items() if n >= reports.SEVERITY_ORDER[min_severity]]))
+    events = (await db.execute(stmt.order_by(SecurityEvent.created_at.desc())
+                               .limit(reports.CSV_MAX_ROWS))).scalars().all()
+    names = await _host_names(db)
+    commands = await _latest_commands(db, [e.id for e in events if e.status == "approved"])
+    return tz, start, end, host_uuid, events, names, commands
+
+
+def _attachment(content: bytes | str, media_type: str, filename: str) -> Response:
+    return Response(content=content, media_type=media_type,
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"',
+                             "Cache-Control": "no-store"})
+
+
+def _file_stamp(start: datetime, end: datetime, tz) -> str:
+    return f"{start.astimezone(tz):%Y%m%d}-{(end - timedelta(seconds=1)).astimezone(tz):%Y%m%d}"
+
+
+SEVERITY_PATTERN = "^(info|warning|critical)$"
+STATUS_PATTERN = "^(open|approved|dismissed|allowed)$"
+
+
+@router.get("/security-events/export.csv", dependencies=[Depends(get_current_user)])
+async def export_security_events_csv(
+    since: date | None = None, until: date | None = None,
+    min_severity: str | None = Query(default=None, pattern=SEVERITY_PATTERN),
+    host_id: str | None = None, status: str | None = Query(default=None, pattern=STATUS_PATTERN),
+    tz: str | None = None, db: AsyncSession = Depends(get_db),
+):
+    tz, start, end, _, events, names, commands = await _export(db, since, until, min_severity, host_id, status, tz)
+    return _attachment(reports.events_csv(events, names, commands, tz), "text/csv; charset=utf-8",
+                       f"eventos-{_file_stamp(start, end, tz)}.csv")
+
+
+@router.get("/security-events/export.pdf")
+async def export_security_events_pdf(
+    since: date | None = None, until: date | None = None,
+    min_severity: str | None = Query(default=None, pattern=SEVERITY_PATTERN),
+    host_id: str | None = None, status: str | None = Query(default=None, pattern=STATUS_PATTERN),
+    tz: str | None = None, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user),
+):
+    tz, start, end, host_uuid, events, names, commands = await _export(
+        db, since, until, min_severity, host_id, status, tz)
+    hosts = (await db.execute(select(Host).order_by(Host.name))).scalars().all()
+    uptime = []
+    for h in hosts:
+        if host_uuid and h.id != host_uuid:
+            continue
+        u = await availability.uptime(db, h, start, end)
+        uptime.append({"host": h.name, "percent": u["percent"], "outages": u["outages"],
+                       "downtime": availability.duration_text(u["downtime_seconds"])})
+    filters = reports.filters_text(start, end, tz, min_severity, names.get(host_uuid) if host_uuid else None, status)
+    pdf = await asyncio.to_thread(reports.events_pdf, events, names, commands, uptime, tz=tz, start=start, end=end,
+                                  filters=filters, generated_by=user.username)
+    return _attachment(pdf, "application/pdf", f"eventos-{_file_stamp(start, end, tz)}.pdf")
+
+
+@router.get("/security-events/{event_id}/report.pdf")
+async def security_event_report(event_id: str, tz: str | None = None, db: AsyncSession = Depends(get_db),
+                                user: User = Depends(get_current_user)):
+    try:
+        event_uuid = uuid.UUID(event_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Evento no encontrado")
+    event = (await db.execute(select(SecurityEvent).where(SecurityEvent.id == event_uuid))).scalar_one_or_none()
+    if event is None:
+        raise HTTPException(status_code=404, detail="Evento no encontrado")
+    names = await _host_names(db)
+    commands = (await db.execute(select(Command).where(Command.security_event_id == event.id)
+                                 .order_by(Command.created_at))).scalars().all()
+    related, hits = [], []
+    ip = event.source_ip or ""
+    if ip and not ip.startswith("local:"):
+        others = (await db.execute(
+            select(SecurityEvent).where(SecurityEvent.source_ip == ip, SecurityEvent.id != event.id)
+            .order_by(SecurityEvent.created_at.desc()).limit(20))).scalars().all()
+        related = [(r, names.get(r.host_id, "")) for r in others]
+        hits = [(reports.HIT_LABELS.get(s, s), n) for s, n in (await db.execute(
+                    select(AttackHit.service, func.count()).where(
+                        AttackHit.host_id == event.host_id, AttackHit.ip == ip,
+                        AttackHit.ts >= event.created_at - timedelta(hours=1))
+                    .group_by(AttackHit.service).order_by(func.count().desc()))).all()]
+    zone = reports.zone(tz)
+    pdf = await asyncio.to_thread(reports.incident_pdf, event, host_name=names.get(event.host_id, ""),
+                                  commands=list(commands), related=related, hits=hits, tz=zone,
+                                  generated_by=user.username)
+    return _attachment(pdf, "application/pdf", f"incidente-{str(event.id)[:8]}.pdf")

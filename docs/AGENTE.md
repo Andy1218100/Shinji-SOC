@@ -109,6 +109,7 @@ El agente no corre como root. Con `sudo` solo puede hacer seis cosas: bloquear y
 - **Métricas:** CPU, memoria, disco y red, cada 15 segundos.
 - **Accesos web:** de cada línea de los logs de acceso de nginx/apache, la IP, el método, la ruta, el código de respuesta y el user-agent.
 - **Inicios de sesión** de SSH y de la web de Proxmox: cuándo, servicio, resultado, usuario e IP. Nunca las líneas del log.
+- **Eventos del sistema** del journal o de `auth.log`: fallos de `sudo` y `su`, cuentas nuevas, usuarios agregados a grupos y servicios de systemd que fallan. Solo el tipo, la cuenta, el objetivo (usuario, grupo o servicio) y un detalle corto ([cómo se usan](REFERENCIA.md#eventos-del-sistema-y-correlación-siem)).
 - **Procesos** de cuentas de servicio que lanzan programas sospechosos: usuario, PID y línea de comando.
 - **Inventario de paquetes** (`dpkg`), una vez al día.
 - **Conexiones:** los puertos en escucha y las conexiones TCP salientes a IPs públicas (dirección, puerto, cuenta y proceso), cada minuto si hay cambios. Con cada una, quién lanzó el proceso: el servicio de systemd o la sesión, el usuario que había iniciado sesión, el paquete Debian y los procesos padre. No captura paquetes ni contenido ([cómo se usa](REFERENCIA.md#conexiones-del-host)).

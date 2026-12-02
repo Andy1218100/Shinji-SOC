@@ -37,6 +37,10 @@ class SecurityEvent(Base):
     geo_lon: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # Quien aprobo, descarto o marco como conocido el evento, y cuando
+    # (para el reporte del incidente).
+    decided_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Command(Base):

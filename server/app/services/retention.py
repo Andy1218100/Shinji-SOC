@@ -23,6 +23,7 @@ from sqlalchemy import delete, select, text
 from app.core.config import settings
 from app.core.db import SessionLocal
 from app.models.alert import Alert
+from app.models.host import HostOutage
 from app.models.security import AttackHit, AuthAttempt, Command, IngestedRequest, SecurityEvent
 from app.models.vulnerability import VulnerabilityFinding
 
@@ -87,6 +88,8 @@ async def purge() -> dict:
             SecurityEvent.status != "open", SecurityEvent.created_at < events_cut))
         await run("comandos terminados", delete(Command).where(
             Command.status.in_(("done", "failed")), Command.created_at < resolved_cut))
+        await run("caidas de hosts terminadas", delete(HostOutage).where(
+            HostOutage.ended_at.is_not(None), HostOutage.ended_at < resolved_cut))
         await run("alertas resueltas", delete(Alert).where(Alert.status == "resolved", Alert.triggered_at < resolved_cut))
         await run("vulnerabilidades resueltas", delete(VulnerabilityFinding).where(
             VulnerabilityFinding.status == "resolved", VulnerabilityFinding.resolved_at < resolved_cut))

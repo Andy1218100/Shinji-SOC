@@ -49,6 +49,8 @@ class Settings(BaseSettings):
     login_lockout_seconds: int = 300
 
     alert_eval_interval_seconds: int = 30
+    # Sin metricas de un host en este tiempo -> "sin reportar" (aviso critico)
+    host_offline_seconds: int = 180
 
     # GeoIP (MaxMind GeoLite2-City). Si el archivo no existe, el mapa de
     # ataques simplemente no tendra coordenadas hasta que se descargue.
@@ -66,6 +68,9 @@ class Settings(BaseSettings):
     # Logins fallidos (SSH o web de Proxmox) de una misma IP en la ventana
     ssh_window_seconds: int = 600
     ssh_fail_threshold: int = 5
+    # Rutas que nadie de afuera deberia abrir (ej. el instalador /setup de
+    # iTop): cualquier peticion es un evento critico. Separadas por coma.
+    protected_paths: str = ""
     # Proxies y tuneles cuya IP no es la del visitante (ademas de Cloudflare,
     # que se reconoce solo): IPs o rangos separados por coma.
     trusted_proxies: str = "127.0.0.0/8, ::1"

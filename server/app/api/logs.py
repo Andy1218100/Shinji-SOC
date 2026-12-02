@@ -9,8 +9,8 @@ from app.core.db import get_db
 from app.models.host import Host
 from app.models.vulnerability import InstalledPackage
 from app.schemas.logs import (AuthEventBatchIn, ConnectionsIn, InventoryIn, LogBatchIn, ProcessEventBatchIn,
-                              SystemReportIn, WafBatchIn)
-from app.services import conn_watch, ids, process_anomaly, system_report, vuln_scan
+                              SystemEventBatchIn, SystemReportIn, WafBatchIn)
+from app.services import conn_watch, ids, process_anomaly, siem, system_report, vuln_scan
 
 router = APIRouter(prefix="/api/v1", tags=["security-ingest"])
 
@@ -32,6 +32,16 @@ async def ingest_auth_events(
     db: AsyncSession = Depends(get_db),
 ):
     await ids.process_auth_events(db, host, payload.entries)
+    return {"status": "ok", "received": len(payload.entries)}
+
+
+@router.post("/system-events/ingest", status_code=201)
+async def ingest_system_events(
+    payload: SystemEventBatchIn,
+    host: Host = Depends(get_current_host),
+    db: AsyncSession = Depends(get_db),
+):
+    await siem.process_system_events(db, host, payload.entries)
     return {"status": "ok", "received": len(payload.entries)}
 
 

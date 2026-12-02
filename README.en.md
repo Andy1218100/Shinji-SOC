@@ -10,8 +10,8 @@ Shinji SOC watches Linux servers (Debian, Ubuntu, Proxmox VE) from a web panel t
 
 ## Features
 
-- **Monitoring:** CPU, memory, disk and network for each server, with threshold alert rules.
-- **Intrusion detection:** web path scans, HTTP floods, SSH and Proxmox web brute force, logins after repeated failures, suspicious processes under service accounts (possible webshells), new listening ports, unusual outbound connections (possible reverse shells) and connections to known malicious networks (Spamhaus DROP). It recognizes Cloudflare and tunnels: it uses the visitor's real IP and never suggests blocking a proxy's IP.
+- **Monitoring and availability:** CPU, memory, disk and network for each server, with threshold alert rules. A server that stops reporting for 3 minutes raises a critical alert, and the panel shows its availability over the last 30 days.
+- **Intrusion detection:** web path scans, HTTP floods, SSH and Proxmox web brute force, logins after repeated failures, suspicious processes under service accounts (possible webshells), new listening ports, unusual outbound connections (possible reverse shells) connections to known malicious networks (Spamhaus DROP) and requests to protected paths (such as iTop's `/setup` installer). It recognizes Cloudflare and tunnels: it uses the visitor's real IP and never suggests blocking a proxy's IP.
 - **Optional WAF:** nginx with ModSecurity and the OWASP CRS rules between the Cloudflare tunnel and each application, set up with one command (`shinji-soc-waf`). It starts in detection-only mode and its findings reach the panel. See the [WAF guide](docs/WAF.md) (Spanish).
 - **Response with approval:** each event comes with a suggested action (block the IP with fail2ban or kill the process). Nothing runs until an administrator approves it.
 - **Live attack map:** every attempt (failed SSH or Proxmox login, request flagged by the WAF, scanner path) with its country, colored by service, with 1-minute, 1-hour and 24-hour counters, top IPs and countries and a live feed, in the style of T-Pot's Attack Map. Uses MaxMind's free GeoLite2 database, locally.
@@ -19,8 +19,10 @@ Shinji SOC watches Linux servers (Debian, Ubuntu, Proxmox VE) from a web panel t
 - **Vulnerabilities:** matches installed packages against [OSV.dev](https://osv.dev) and separates what has a fix from what doesn't.
 - **Local AI:** Ollama (`qwen2.5:3b`) explains events, alerts and vulnerabilities in plain language, with no GPU and no external service. Claude is optional.
 - **AI audit with Claude (MCP):** an MCP server lets Claude Code or Claude Desktop review and correct the local AI's text using your Claude plan (no Anthropic API key), with minimized data. The repository includes a Claude skill, `/conectar-shinji-soc-mcp`, that sets up the connection step by step with multiple-choice questions. See the [MCP guide](docs/MCP.md).
+- **SIEM:** collects events from web logs, the WAF, the systemd journal (`sudo`, `su`, new accounts, privileged groups, failed services), connections and metrics; normalizes them and correlates across sources (for example, an SSH login from an IP that attacked the web earlier, or a privileged account created right after a suspicious login).
+- **Reports:** event lists as CSV or PDF, filtered by date, severity, host and status, with each server's availability; and a PDF report per incident with evidence, analysis, who responded and a timeline. See the [testing guide](docs/PRUEBAS.md) (Spanish).
 - **Notifications:** Telegram, ntfy or email.
-- **Accounts with mandatory MFA:** super admin, admin and read-only roles; single-use recovery codes.
+- **Accounts with mandatory MFA (TOTP):** second factor with an authenticator app (6-digit TOTP codes, RFC 6238); super admin, admin and read-only roles; single-use recovery codes.
 - **Operations:** HTTPS publishing through Cloudflare Tunnel (no open ports), automatic updates from GitHub for the panel and the agents (agents follow the panel's version), automatic backups, data retention and configuration from the panel itself.
 
 ## Requirements

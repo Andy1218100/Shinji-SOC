@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user, require_admin
 from app.core.db import get_db
 from app.models.alert import Alert, AlertRule
-from app.models.host import Host
+from app.models.host import Host, HostOutage
 from app.models.metric import Metric
 from app.models.security import (AttackHit, AuthAttempt, BlockedIP, Command, HostListener, IngestedRequest,
                                  KnownProcess, SecurityEvent)
@@ -102,6 +102,7 @@ async def delete_host(
     await db.execute(delete(Alert).where(Alert.host_id == host.id))
     await db.execute(delete(AlertRule).where(AlertRule.host_id == host.id))
     await db.execute(delete(Metric).where(Metric.host_id == host.id))
+    await db.execute(delete(HostOutage).where(HostOutage.host_id == host.id))
     await db.delete(host)
     await db.commit()
     return {"status": "ok"}

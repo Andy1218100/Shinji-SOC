@@ -67,6 +67,9 @@ eventos (resumen de un evento de seguridad):
 - Fuerza bruta: muchos usuarios distintos o root sugieren ataque automatizado. Decir claramente si conviene la "accion_sugerida".
 - new_listener / service_outbound / malicious_connection: conexiones vistas por el agente. Un shell o interprete escuchando o saliendo es muy sospechoso; un servicio conocido en su puerto habitual suele ser legitimo. Juzgar con "senales_intrusion" / "senales_legitimo" y quien lo lanzo ("servicio_systemd", "paquete", "abierto_a_mano_desde_una_sesion"). La accion es terminar el proceso, no bloquear una IP.
 - waf_attack: peticiones que superaron el umbral de las reglas OWASP CRS. "bloqueadas" dice cuantas se cortaron (las demas llegaron a la app); "modo_waf" es el modo actual. Varias rutas con inyecciones o archivos del sistema sugieren un escaner o ataque; una sola regla repetida en una ruta propia de la app puede ser un falso positivo.
+- protected_path: peticion a una ruta que el administrador marco como protegida ("ruta_protegida"). "codigo_respuesta" 2xx/3xx: la ruta esta expuesta y hay que cerrarla en el servidor web, ademas de decidir sobre la IP.
+- correlated_login: login exitoso desde una IP que antes ataco la web ("antes_desde_esa_ip"). Puede ser un intruso con credenciales o un administrador que probo su propia web: decirlo y juzgar con el usuario y el metodo.
+- sudo_failure / su_failure / user_created / privilege_granted / service_failed: eventos del sistema sin accion automatica (no hay IP que bloquear ni proceso que terminar). "sin_permiso_de_sudo", "uid_0" y "correlacion" los vuelven graves; un servicio caido no es un ataque salvo indicios.
 - Si "ip_de_proxy" es true, la IP es de Cloudflare o de un tunel: no recomendar bloquearla.
 
 informes (lectura del informe del host):

@@ -69,6 +69,36 @@
   </div>
 </section>
 
+<section class="panel">
+  <h2>Reportes</h2>
+  <p class="section-desc">Descarga los eventos de un periodo en CSV (para Excel) o PDF. El PDF trae ademas un resumen por tipo y la disponibilidad de cada host. Cada alerta tiene su propio reporte de incidente en PDF.</p>
+  <form class="report-form" id="report-form">
+    <label><span>Desde</span><input type="date" id="rep-since" /></label>
+    <label><span>Hasta</span><input type="date" id="rep-until" /></label>
+    <label><span>Severidad</span>
+      <select id="rep-severity">
+        <option value="">Todas</option>
+        <option value="warning">Advertencia o mayor</option>
+        <option value="critical" selected>Solo criticos</option>
+      </select>
+    </label>
+    <label><span>Host</span><select id="rep-host"><option value="">Todos</option></select></label>
+    <label><span>Estado</span>
+      <select id="rep-status">
+        <option value="">Todos</option>
+        <option value="open">Abiertos</option>
+        <option value="approved">Aprobados</option>
+        <option value="dismissed">Descartados</option>
+        <option value="allowed">Procesos conocidos</option>
+      </select>
+    </label>
+    <div class="row-actions">
+      <button type="button" class="primary" data-export="pdf">Descargar PDF</button>
+      <button type="button" data-export="csv">Descargar CSV</button>
+    </div>
+  </form>
+</section>
+
 {% if user.is_admin %}
 <section class="panel" id="allow-panel" style="display:none; border: 1px solid var(--accent);">
   <h2>Marcar como proceso conocido</h2>
@@ -139,6 +169,13 @@ const OUTCOMES = {
 
 const KIND_LABELS = {
   path_scan: 'Escaneo de rutas web',
+  protected_path: 'Acceso a una ruta protegida',
+  correlated_login: 'Login desde una IP que antes ataco la web',
+  sudo_failure: 'sudo fallido',
+  su_failure: 'su fallido',
+  user_created: 'Cuenta de usuario nueva',
+  privilege_granted: 'Usuario agregado a un grupo con privilegios',
+  service_failed: 'Servicio caido',
   brute_force: 'Flood o fuerza bruta HTTP',
   process_anomaly: 'Proceso sospechoso',
   ssh_brute_force: 'Fuerza bruta por SSH',
@@ -433,6 +470,31 @@ function originCell(ev) {
     + (ev.kind === 'service_outbound' || ev.kind === 'malicious_connection' ? `<div class="muted small">destino, puerto ${esc(d.remote_port)}</div>` : '');
 }
 
+// Eventos del sistema, rutas protegidas y correlacion (services/siem.py).
+function siemFacts(ev) {
+  const d = ev.detail || {};
+  const parts = [];
+  if (ev.kind === 'sudo_failure' || ev.kind === 'su_failure') {
+    parts.push(`Cuenta <b>${esc(d.user || '?')}</b> hacia ${esc(d.target || 'root')}${d.info ? `: ${esc(d.info)}` : ''}`);
+    if (d.veces) parts.push(`${esc(d.veces)} veces`);
+  } else if (ev.kind === 'user_created') {
+    parts.push(`Cuenta <b>${esc(d.user || '?')}</b>${d.info ? ` (${esc(d.info)})` : ''}`);
+  } else if (ev.kind === 'privilege_granted') {
+    parts.push(`<b>${esc(d.user || '?')}</b> al grupo <b>${esc(d.target || '?')}</b>`);
+  } else if (ev.kind === 'service_failed') {
+    parts.push(`<code>${esc(d.target || '?')}</code>${d.info ? ` (${esc(d.info)})` : ''}`);
+    if (d.veces) parts.push(`${esc(d.veces)} veces`);
+  } else if (ev.kind === 'correlated_login') {
+    parts.push(`Entro como <b>${esc(d.user || '?')}</b> por ${esc(d.service === 'pve' ? 'Proxmox' : 'SSH')}; antes: ${esc(d.antes || '')}`);
+  } else if (ev.kind === 'protected_path') {
+    parts.push(`<code>${esc(d.method || '')} ${esc(String(d.path || '').slice(0, 120))}</code> · respuesta ${esc(d.status_code ?? '?')}`);
+  } else {
+    return '';
+  }
+  if (d.correlacion) parts.push(`<span class="signal bad">Correlacion: ${esc(d.correlacion)}</span>`);
+  return `<div class="facts">${parts.join(' · ')}</div>`;
+}
+
 function wafFacts(ev) {
   if (ev.kind !== 'waf_attack' || !ev.detail) return '';
   const d = ev.detail;
@@ -476,14 +538,48 @@ function canAllow(ev) {
   return isAdmin && ALLOW_KINDS.has(ev.kind) && ev.status !== 'allowed' && !(sig.intrusion || []).length;
 }
 
+const TZ = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { return ''; } })();
+
+function reportUrl(path, params) {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v) q.set(k, v);
+  if (TZ) q.set('tz', TZ);
+  return `${path}?${q}`;
+}
+
 function actionsCell(ev) {
-  if (!isAdmin) return '';
+  const report = `<a class="btn sm ghost" href="${esc(reportUrl(`/api/v1/security-events/${encodeURIComponent(ev.id)}/report.pdf`, {}))}" title="Reporte del incidente en PDF">Reporte PDF</a>`;
+  if (!isAdmin) return `<div class="row-actions">${report}</div>`;
   const btns = [];
   if (ev.status === 'open' && ev.suggested_action) btns.push(`<button class="sm primary" data-approve="${esc(ev.id)}">${esc(ACTION_TEXT[ev.suggested_action] || ev.suggested_action)}</button>`);
   if (canAllow(ev)) btns.push(`<button class="sm" data-allow="${esc(ev.id)}" title="Este programa normalmente abre puertos: sus eventos quedan como info, sin avisar">Es normal</button>`);
   if (ev.status === 'open') btns.push(`<button class="sm ghost" data-dismiss="${esc(ev.id)}">Descartar</button>`);
-  return btns.length ? `<div class="row-actions">${btns.join('')}</div>` : '';
+  btns.push(report);
+  return `<div class="row-actions">${btns.join('')}</div>`;
 }
+
+(function setupReports() {
+  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const today = new Date();
+  const monthAgo = new Date(today.getTime() - 29 * 86400000);
+  document.getElementById('rep-since').value = iso(monthAgo);
+  document.getElementById('rep-until').value = iso(today);
+  fetch('/api/v1/hosts').then(r => r.ok ? r.json() : []).then(hosts => {
+    const sel = document.getElementById('rep-host');
+    for (const h of hosts) sel.insertAdjacentHTML('beforeend', `<option value="${esc(h.id)}">${esc(h.name)}</option>`);
+  }).catch(() => {});
+  document.querySelectorAll('[data-export]').forEach(b => b.addEventListener('click', () => {
+    const since = document.getElementById('rep-since').value;
+    const until = document.getElementById('rep-until').value;
+    if (since && until && since > until) { toast('La fecha "Desde" es posterior a "Hasta".', 'error'); return; }
+    window.location.href = reportUrl(`/api/v1/security-events/export.${b.dataset.export}`, {
+      since, until,
+      min_severity: document.getElementById('rep-severity').value,
+      host_id: document.getElementById('rep-host').value,
+      status: document.getElementById('rep-status').value,
+    });
+  }));
+})();
 
 function renderEvents() {
   const wrap = document.getElementById('events-wrap');
@@ -510,7 +606,7 @@ function renderEvents() {
           <td>${esc(ev.host_name || '-')}</td>
           <td><div>${esc(kindLabel(ev.kind))}</div><span class="badge ${sevCls}">${esc(sevText)}</span></td>
           <td>${originCell(ev)}</td>
-          <td>${whoFacts(ev)}${wafFacts(ev)}<div class="ai-text">${aiCell(ev)}</div></td>
+          <td>${whoFacts(ev)}${wafFacts(ev)}${siemFacts(ev)}<div class="ai-text">${aiCell(ev)}</div></td>
           <td><span class="badge ${stCls} status-badge">${esc(stText)}</span></td>
           <td>${actionsCell(ev)}</td></tr>`;
       }).join('')}</tbody>

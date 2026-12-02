@@ -12,3 +12,5 @@ geoip2==4.8.1
 argon2-cffi==23.1.0
 pyotp==2.9.0
 itsdangerous==2.2.0
+reportlab==4.2.5
+tzdata==2026.5

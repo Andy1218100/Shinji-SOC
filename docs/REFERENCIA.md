@@ -4,12 +4,15 @@ Cómo funciona cada parte, qué límites tiene y cómo usar la API. Para instala
 
 - [Componentes](#componentes)
 - [Detección de intrusos](#detección-de-intrusos)
+- [Eventos del sistema y correlación (SIEM)](#eventos-del-sistema-y-correlación-siem)
 - [Conexiones del host](#conexiones-del-host)
 - [Proxies, Cloudflare y la IP real](#proxies-cloudflare-y-la-ip-real)
 - [Eventos de seguridad y bloqueos](#eventos-de-seguridad-y-bloqueos)
 - [Descubrimiento automático del agente](#descubrimiento-automático-del-agente)
 - [Vulnerabilidades de software](#vulnerabilidades-de-software)
 - [Reglas de alerta](#reglas-de-alerta)
+- [Disponibilidad: host sin reportar](#disponibilidad-host-sin-reportar)
+- [Reportes](#reportes)
 - [Mapa de ataques](#mapa-de-ataques)
 - [IA: Ollama local o Claude](#ia-ollama-local-o-claude)
 - [Auditoría de la IA local con Claude Code (MCP)](#auditoría-de-la-ia-local-con-claude-code-mcp)
@@ -44,6 +47,7 @@ El motor es **heurístico**: reglas y conteos en ventanas de tiempo, no un model
 |---|---|---|
 | Escaneo de rutas | Pedido a una ruta sensible (`/.env`, `/.git`, `/wp-admin`…) o 15 respuestas 404 de una IP en 60 s | advertencia |
 | Flood / fuerza bruta HTTP | 50 peticiones de una IP en 60 s | crítica |
+| Acceso a una ruta protegida | Cualquier petición a una ruta de **Rutas protegidas** (`PROTECTED_PATHS`, vacía por defecto; para iTop, `/setup`). Coincide por segmento en cualquier nivel: `/setup` cubre `/setup/wizard.php` y `/itop/setup/`, no `/setupfoo`. El evento dice si el servidor sirvió la página (2xx/3xx) o la rechazó | crítica |
 | Fuerza bruta SSH | 5 inicios de sesión fallidos de una IP en 10 minutos | crítica si prueba `root` o triplica el umbral |
 | Fuerza bruta en la web de Proxmox | El mismo criterio que SSH | igual que SSH |
 | Inicio de sesión después de fallos | Un ingreso exitoso desde una IP que venía fallando (posible contraseña adivinada) | crítica |
@@ -57,6 +61,39 @@ Los umbrales se ajustan en **Configuración > Detección de intrusos**.
 
 - **Logs web:** el agente lee los logs de acceso en formato *combined* de nginx/apache, con la hora y su zona horaria. Solo vigila los archivos que tienen ese formato; el resto de los logs encontrados se listan en la página del servidor pero no se leen (ver [AGENTE.md](AGENTE.md#qué-logs-lee)). Las líneas con otro formato se ignoran sin error.
 - **Inicios de sesión:** salen del journal de systemd (`journalctl`), o de `/var/log/auth.log` si existe. Proxmox VE 8 en adelante no trae rsyslog ni `auth.log`. El agente manda solo los datos ya extraídos (cuándo, servicio, resultado, usuario, IP), nunca las líneas del log.
+
+## Eventos del sistema y correlación (SIEM)
+
+Shinji SOC funciona como un SIEM pequeño: **recolecta** eventos de varias fuentes de cada host, los **normaliza** a un mismo formato (evento con tipo, severidad, host, origen y evidencia), los **correlaciona** entre fuentes y **alerta** con una acción sugerida.
+
+| Fuente | Qué se recolecta |
+|---|---|
+| Logs de acceso web (nginx/apache, *combined*) | peticiones: escaneos, rutas protegidas, flood |
+| WAF (ModSecurity + OWASP CRS) | peticiones que superan el umbral de ataque |
+| journal de systemd o `/var/log/auth.log` | logins SSH y Proxmox; fallos de `sudo` y `su`; cuentas nuevas; usuarios agregados a grupos; servicios de systemd que fallan (solo journal) |
+| `/proc` del host | puertos en escucha, conexiones salientes, procesos de cuentas de servicio, y quién los lanzó |
+| Métricas del agente | CPU, memoria, disco, red; y si el host dejó de reportar |
+
+**Eventos del sistema** (`agent/auth_watch.py`, formatos tomados de Debian 13 y Ubuntu 24.04):
+
+| Evento | Línea de origen | Severidad |
+|---|---|---|
+| sudo fallido | `alumno : 3 incorrect password attempts ; ... USER=root ; COMMAND=...` | advertencia; crítica con `user NOT in sudoers` (alguien sin permiso intentó ser root) |
+| su fallido | `FAILED SU (to root) alumno on pts/0` | advertencia |
+| Cuenta de usuario nueva | `new user: name=alumno, UID=1000, ...` | advertencia; crítica con UID 0 (otra cuenta root) |
+| Usuario agregado a un grupo con privilegios | `add 'alumno' to group 'sudo'` o `user alumno added by root to group sudo` | crítica. Solo cuentan `sudo`, `wheel`, `admin`, `root`, `adm`, `shadow`, `disk`, `docker`, `lxd` y `libvirt` |
+| Servicio de systemd caído | `nginx.service: Failed with result 'exit-code'.` (de PID 1) | advertencia |
+
+sudo, su y los servicios caídos repiten: mientras el evento está abierto, los nuevos suman "veces" en el mismo evento sin volver a avisar. Ninguno tiene acción automática (no hay IP que bloquear ni proceso que terminar).
+
+**Correlación entre fuentes** (`server/app/services/siem.py`):
+
+| Regla | Cuándo | Severidad |
+|---|---|---|
+| Login exitoso desde una IP que antes atacó la web | Un login SSH o Proxmox correcto desde una IP que en las 24 horas anteriores tuvo peticiones detectadas por el WAF, rutas de escáner o protegidas, o eventos web, en cualquier host | crítica; sugiere bloquear la IP |
+| Escalada después de un login sospechoso | Una cuenta nueva o un usuario agregado a un grupo con privilegios en la hora siguiente a un "login después de fallos" o a un login correlacionado en el mismo host | sube a crítica y anota "N min después de ... desde IP" |
+
+A esto se suman las reglas que ya cruzan datos: login después de fallos (fallos y éxito de la misma IP), y puertos o conexiones con quién los lanzó (`/proc` y el paquete Debian).
 
 ## Conexiones del host
 
@@ -165,6 +202,24 @@ curl -b cookies.txt -X POST https://panel.tudominio.com/api/v1/alert-rules \
   -d '{"name": "CPU alta", "metric_field": "cpu_percent", "operator": ">", "threshold": 90, "severity": "critical"}'
 ```
 
+## Disponibilidad: host sin reportar
+
+El agente manda métricas cada 15 s. Si un host pasa **Host sin reportar tras** (`HOST_OFFLINE_SECONDS`, 180 s por defecto, en **Configuración > Escaneos y alertas**) sin mandar, el panel abre una caída y avisa como crítico: "no manda datos al panel hace N min: puede estar apagado, sin red o con el agente detenido". No distingue la causa. Cuando vuelve a reportar, cierra la caída y avisa cuánto estuvo sin reportar. Un host que nunca reportó no cuenta como caído.
+
+En **Monitoreo**, el host sale "Sin reportar" y la caída aparece en **Alertas activas**. La columna **Disp. 30 d** es el porcentaje de los últimos 30 días (desde que se creó el host, si es más nuevo) en que el host reportó. Las caídas se guardan en `host_outages` y las cerradas se purgan como las alertas resueltas. Tras reiniciar el panel, espera ese mismo tiempo antes de revisar, para dar tiempo a los agentes a volver a mandar.
+
+## Reportes
+
+En **Seguridad > Reportes**, con filtros de fechas (días completos en la zona horaria del navegador), severidad mínima, host y estado:
+
+- **CSV** (`GET /api/v1/security-events/export.csv`): una fila por evento con fecha (ISO 8601 con zona), host, tipo, severidad, estado, IP, país, ciudad, acción sugerida, respuesta, quién la decidió y cuándo, análisis de la IA e id. En UTF-8 con BOM para Excel; las celdas que empiezan con `=`, `+`, `-` o `@` llevan un apóstrofo delante para que Excel no las ejecute como fórmula. Hasta 50 000 eventos.
+- **PDF** (`GET /api/v1/security-events/export.pdf`): resumen por severidad y tipo, disponibilidad de cada host en el periodo y la tabla de eventos (hasta 2000; el CSV trae todos).
+- **Reporte de incidente en PDF** (`GET /api/v1/security-events/{id}/report.pdf`, botón **Reporte PDF** de cada alerta): identificación, evidencia, señales, intentos de la misma IP en el mapa de ataques, análisis de la IA, respuesta (acción, quién aprobó o descartó y cuándo, resultado del agente), línea de tiempo y otros eventos de la misma IP.
+
+Los parámetros son `since` y `until` (`AAAA-MM-DD`), `min_severity` (`info`, `warning`, `critical`), `host_id`, `status` y `tz` (zona IANA, como `America/Santiago`; sin ella, UTC). Los puede descargar cualquier rol, incluido solo lectura. Los PDF se generan con [ReportLab](https://www.reportlab.com/) (BSD) y la fuente Helvetica del propio PDF.
+
+Para generar eventos críticos de prueba y su evidencia en un laboratorio, ver [PRUEBAS.md](PRUEBAS.md).
+
 ## Mapa de ataques
 
 En **Seguridad > Ataques en vivo**, con la idea del [Attack Map de T-Pot](https://github.com/telekom-security/t-pot-attack-map) (código propio: el de T-Pot es GPL-3.0). Cuenta cada **intento**, no cada evento (un evento de fuerza bruta agrupa muchos intentos):
@@ -232,7 +287,8 @@ Variables que lee `server.py`: `SHINJI_SOC_URL` (por defecto `http://localhost:8
 
 Por Telegram, ntfy o correo (SMTP); un canal sin datos no se usa. Avisan:
 
-- eventos de seguridad desde la severidad elegida (por defecto, solo críticos), salvo los de procesos conocidos; los de un proceso del host salen con el análisis de la IA ([quién lo hizo](#conexiones-del-host));
+- eventos de seguridad desde la severidad elegida (por defecto, solo críticos), salvo los de procesos conocidos; los del propio host (puertos, conexiones, procesos, sudo, su, cuentas, grupos, servicios) salen con el análisis de la IA ([quién lo hizo](#conexiones-del-host));
+- hosts sin reportar y su vuelta ([disponibilidad](#disponibilidad-host-sin-reportar));
 - alertas de métricas;
 - vulnerabilidades nuevas con solución publicada (un mensaje por escaneo);
 - respaldos atrasados (como máximo una vez al día).
@@ -248,7 +304,7 @@ Una purga diaria borra lo que crece sin límite (la primera, 10 minutos después
 | Métricas de los servidores | 30 días (los gráficos llegan hasta 30) |
 | Peticiones HTTP e intentos de inicio de sesión | 7 días |
 | Eventos de seguridad cerrados | 365 días (los abiertos no se borran) |
-| Alertas, comandos y vulnerabilidades resueltas | 90 días |
+| Alertas, comandos, vulnerabilidades resueltas y caídas terminadas | 90 días |
 
 Las métricas de más de 7 días se comprimen con el columnstore de TimescaleDB y se borran por bloques con `drop_chunks`.
 
@@ -339,6 +395,8 @@ Usan `unittest` (biblioteca estándar). Los del servidor corren dentro de su con
 
 ## Simulación de ataques
 
+Para un laboratorio real (ataques desde otra máquina y eventos en el propio host), ver [PRUEBAS.md](PRUEBAS.md) y `tools/lab/`.
+
 Para probar el mapa y la detección sin un ataque real, `server/scripts/simulate_attack.py` crea un servidor ficticio ("Simulacion de ataques") y le manda, por la API del agente, escaneos web y fuerza bruta SSH/Proxmox desde IPs públicas de otros países elegidas al azar en la base GeoLite2. No sale tráfico hacia esas IPs ni se toca ningún servidor real.
 
 ```bash
@@ -356,5 +414,6 @@ docker compose exec server python -m scripts.simulate_attack --clean
 - La vigilancia de procesos usa una lista fija de binarios sospechosos: una aplicación que lanza procesos legítimamente puede generar falsos positivos. Por eso nada se ejecuta sin aprobación.
 - El escaneo de vulnerabilidades necesita saber la versión de Debian del servidor; sin ella, ese servidor no se escanea, para no comparar contra la release equivocada.
 - La IA local es un modelo de 3B parámetros: sus textos se validan, pero pueden ser imprecisos. Los datos (CVE, versiones) siempre vienen de OSV.
-- No hay registro de auditoría de quién aprobó cada acción.
+- De cada evento se guarda quién lo aprobó, descartó o marcó como conocido y cuándo, pero no hay un registro de auditoría general de las acciones en el panel.
+- Los logins fallidos de iTop no se detectan por separado: iTop no los distingue en el log de Apache (ver [PRUEBAS.md](PRUEBAS.md#límites-conocidos)).
 - Pensado para infraestructura propia. Si el panel se expone a internet, que sea por HTTPS, con "Cookies solo por HTTPS" activado y el puerto 8000 cerrado.
