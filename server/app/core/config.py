@@ -71,6 +71,14 @@ class Settings(BaseSettings):
     # Rutas que nadie de afuera deberia abrir (ej. el instalador /setup de
     # iTop): cualquier peticion es un evento critico. Separadas por coma.
     protected_paths: str = ""
+    # Bloqueo automatico de IPs (services/blocking.py): solo eventos que son
+    # claramente un ataque y solo hasta auto_block_max (5m, 30m, 1h, 6h,
+    # 24h, 3d o 7d). Las IPs privadas solo con auto_block_private; las de
+    # auto_block_exclude (IPs o rangos separados por coma), nunca.
+    auto_block_enabled: bool = True
+    auto_block_max: str = "5m"
+    auto_block_private: bool = False
+    auto_block_exclude: str = ""
     # Proxies y tuneles cuya IP no es la del visitante (ademas de Cloudflare,
     # que se reconoce solo): IPs o rangos separados por coma.
     trusted_proxies: str = "127.0.0.0/8, ::1"

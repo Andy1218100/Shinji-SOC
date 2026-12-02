@@ -169,7 +169,7 @@ done
 chown -R shinji-soc:shinji-soc "$STATE_DIR"
 chmod 750 "$STATE_DIR"
 
-# fail2ban: jail dedicado para bloqueos manuales via panel
+# fail2ban: jail dedicado para los bloqueos del panel (tope de 1 semana)
 MID2_EOF
 
 emit_file "fail2ban/filter.d/shinjisoc.conf" '/etc/fail2ban/filter.d/shinjisoc.conf'

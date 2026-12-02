@@ -317,6 +317,8 @@ async def _event_items(session, hosts, aliases, limit):
             "tipo": e.kind,
             "severidad": e.severity,
             "accion_sugerida": e.suggested_action,
+            # El panel ya bloqueo la IP solo, por poco tiempo (services/blocking.py).
+            "bloqueada_automaticamente": e.decided_by == "automatico",
             "hechos": _event_facts(e, hosts, aliases),
             "resumen_ia_local": scrub_event_text(e.ai_summary, hosts, aliases),
         })

@@ -3222,7 +3222,7 @@ done
 chown -R shinji-soc:shinji-soc "$STATE_DIR"
 chmod 750 "$STATE_DIR"
 
-# fail2ban: jail dedicado para bloqueos manuales via panel
+# fail2ban: jail dedicado para los bloqueos del panel (tope de 1 semana)
 mkdir -p "$(dirname "/etc/fail2ban/filter.d/shinjisoc.conf")"
 cat > "/etc/fail2ban/filter.d/shinjisoc.conf" <<'SHINJISOC_EMBED_22_EOF'
 [Definition]
@@ -3240,7 +3240,10 @@ SHINJISOC_EMBED_22_EOF
 mkdir -p "$(dirname "/etc/fail2ban/jail.d/shinjisoc.conf")"
 cat > "/etc/fail2ban/jail.d/shinjisoc.conf" <<'SHINJISOC_EMBED_23_EOF'
 # logpath: archivo propio y vacio (lo crea install.sh). El filtro nunca
-# matchea: este jail solo recibe bloqueos manuales desde el panel.
+# matchea: este jail solo recibe bloqueos desde el panel.
+# bantime: tope de 1 semana. Cada bloqueo tiene su duracion (5 min a 1
+# semana) y el panel manda el desbloqueo al vencer; si el panel no responde,
+# fail2ban suelta la IP igual a la semana.
 [shinjisoc]
 enabled = true
 filter = shinjisoc
@@ -3248,7 +3251,7 @@ logpath = /var/log/shinji-soc-fail2ban.log
 backend = polling
 maxretry = 999999
 findtime = 86400
-bantime = 3600
+bantime = 604800
 action = %(action_)s
 SHINJISOC_EMBED_23_EOF
 

@@ -71,6 +71,7 @@ eventos (resumen de un evento de seguridad):
 - correlated_login: login exitoso desde una IP que antes ataco la web ("antes_desde_esa_ip"). Puede ser un intruso con credenciales o un administrador que probo su propia web: decirlo y juzgar con el usuario y el metodo.
 - sudo_failure / su_failure / user_created / privilege_granted / service_failed: eventos del sistema sin accion automatica (no hay IP que bloquear ni proceso que terminar). "sin_permiso_de_sudo", "uid_0" y "correlacion" los vuelven graves; un servicio caido no es un ataque salvo indicios.
 - Si "ip_de_proxy" es true, la IP es de Cloudflare o de un tunel: no recomendar bloquearla.
+- Si "bloqueada_automaticamente" es true, el panel ya bloqueo la IP por poco tiempo (5 min por defecto): el texto debe decir si conviene un bloqueo mas largo, no pedir bloquearla como si no lo estuviera.
 
 informes (lectura del informe del host):
 - Solo afirmar lo que esta en "hechos" (servicios, puertos, logs, cuentas): no inventar el tipo de servidor ni servicios. Senalar logs sin permiso o carpetas sin acceso si los hay.

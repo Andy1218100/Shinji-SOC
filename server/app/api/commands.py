@@ -7,9 +7,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_host
 from app.core.db import get_db
 from app.models.host import Host
-from app.models.security import BlockedIP, Command
+from app.models.security import Command
 from app.schemas.security import CommandOut, CommandResultIn
-from app.services import agent_version, vuln_scan
+from app.services import agent_version, blocking, vuln_scan
 
 router = APIRouter(prefix="/api/v1", tags=["commands"])
 
@@ -57,7 +57,7 @@ async def report_command_result(
         vuln_scan.inventory_request_failed(str(host.id), f"el agente no pudo mandar el inventario: {payload.result or ''}"[:200])
 
     if command.action == "block_ip" and payload.status == "done":
-        db.add(BlockedIP(host_id=host.id, ip=command.payload.get("ip"), reason=f"Comando {command.id}"))
+        await blocking.on_block_done(db, host, command)
 
     await db.commit()
     return {"status": "ok"}

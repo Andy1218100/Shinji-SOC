@@ -97,7 +97,7 @@ En el panel:
 | Servicio | `shinji-soc-agent` (systemd) |
 | Usuario sin privilegios que lo ejecuta | `shinji-soc`, en el grupo `adm` para poder leer logs |
 | Permisos acotados con `sudo` | `/etc/sudoers.d/shinji-soc-agent` |
-| Jail de fail2ban para los bloqueos aprobados en el panel | `/etc/fail2ban/jail.d/shinjisoc.conf` |
+| Jail de fail2ban para los bloqueos del panel (tope de 1 semana) | `/etc/fail2ban/jail.d/shinjisoc.conf` |
 | Comando para desinstalarlo | `/usr/local/sbin/shinji-soc-uninstall` |
 | Comando del WAF opcional | `/usr/local/sbin/shinji-soc-waf` |
 | Actualización automática: comando, temporizador y configuración | `/usr/local/sbin/shinji-soc-agent-update`, `shinji-soc-agent-update.timer`, `/etc/default/shinji-soc-agent-update` |

@@ -15,8 +15,9 @@ Cómo generar, en un **laboratorio**, eventos críticos que Shinji SOC detecta, 
    ```
 
    Cada sitio debe terminar en `combined`, por ejemplo `CustomLog ${APACHE_LOG_DIR}/access.log combined`. Si dice `common` u otro, cámbialo a `combined` y recarga Apache (`sudo systemctl reload apache2`).
-4. **Notificaciones** (opcional): con Telegram, ntfy o correo configurados, cada evento crítico avisa. Los eventos del propio host (puertos, sudo, cuentas) avisan después del análisis de la IA.
-5. Desde la máquina atacante (por ejemplo Kali): `sudo apt install sshpass curl`.
+4. **Bloqueo automático:** el laboratorio usa IPs privadas, que el panel no bloquea solo. Para probarlo, activa **Configuración > Bloqueo de IPs > También IPs privadas**. Así la fuerza bruta del paso 3 bloquea la IP atacante 5 min y el paso 4 (login) no entra: corre primero el script sin esa opción, o espera 5 min, o desbloquea en **Seguridad > IPs bloqueadas**.
+5. **Notificaciones** (opcional): con Telegram, ntfy o correo configurados, cada evento crítico avisa. Los eventos del propio host (puertos, sudo, cuentas) avisan después del análisis de la IA.
+6. Desde la máquina atacante (por ejemplo Kali): `sudo apt install sshpass curl`.
 
 ## Eventos y cómo generarlos
 
@@ -34,6 +35,15 @@ Cómo generar, en un **laboratorio**, eventos críticos que Shinji SOC detecta, 
 
 Además quedan eventos de advertencia (escaneo de rutas web, cuenta nueva normal, servicio caído) que también salen en los reportes.
 
+### Bloqueos con duración y escalado
+
+Con **También IPs privadas** activado:
+
+1. Corre el paso 3 del script remoto (fuerza bruta). El evento sale como "Bloqueada sola 5 min" y la IP aparece en **Seguridad > IPs bloqueadas** con su vencimiento y "1er bloqueo en 30 días".
+2. Espera a que venza (unos 5 min y medio): la IP sale de la lista y el agente la desbloquea.
+3. Repite el paso 3. Es el 2o bloqueo: sigue siendo de 5 min, y el evento dice "La escalera sugiere 30 min". En **IPs bloqueadas**, **Alargar** con 30 min (sugerido) cambia el vencimiento.
+4. En una alerta que espera tu decisión, elige la duración (por ejemplo 6 horas) junto a **Bloquear**. El reporte PDF del incidente dice quién aprobó y por cuánto tiempo.
+
 ### Desde la máquina atacante
 
 ```bash
@@ -42,7 +52,7 @@ export LAB_SSH_PASS='su_clave'
 bash tools/lab/ataques_remotos.sh IP_LAB /itop
 ```
 
-El segundo argumento es la ruta de iTop (vacío si está en la raíz). Sin `LAB_SSH_USER` y `LAB_SSH_PASS`, el paso 4 se omite. Si `fail2ban` de la VM bloquea la IP atacante antes del paso 4, desbloquéala en la VM con `sudo fail2ban-client set sshd unbanip IP_ATACANTE`.
+El segundo argumento es la ruta de iTop (vacío si está en la raíz). Sin `LAB_SSH_USER` y `LAB_SSH_PASS`, el paso 4 se omite. Si la IP atacante queda bloqueada antes del paso 4, desbloquéala: si fue el panel (bloqueo automático), en **Seguridad > IPs bloqueadas**; si fue el jail `sshd` de fail2ban de la VM, con `sudo fail2ban-client set sshd unbanip IP_ATACANTE`.
 
 ### En la VM de laboratorio
 

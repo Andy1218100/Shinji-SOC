@@ -24,12 +24,13 @@
 function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 
 // Orden de las secciones: lo que se revisa mas seguido primero.
-const GROUP_ORDER = ['Notificaciones', 'Inteligencia artificial', 'Deteccion de intrusos', 'Escaneos y alertas',
+const GROUP_ORDER = ['Notificaciones', 'Inteligencia artificial', 'Deteccion de intrusos', 'Bloqueo de IPs', 'Escaneos y alertas',
   'Mapa de ataques (GeoIP)', 'Respaldos', 'Retencion de datos', 'Sesiones y acceso'];
 const GROUP_DESC = {
   'Notificaciones': 'Avisos por Telegram, ntfy o correo cuando hay un evento de seguridad o vulnerabilidades para actualizar. Se puede usar uno, varios o ninguno.',
   'Inteligencia artificial': 'La IA resume los eventos, lee los informes de los hosts y recomienda que hacer con cada vulnerabilidad.',
   'Deteccion de intrusos': 'Cuando una misma IP pasa estos umbrales se abre un evento de seguridad.',
+  'Bloqueo de IPs': 'Cada bloqueo vence solo y fail2ban lo mantiene como maximo 1 semana. El panel puede bloquear solo los ataques claros, por poco tiempo.',
   'Escaneos y alertas': 'Cada cuanto trabajan las tareas automaticas del servidor.',
   'Mapa de ataques (GeoIP)': 'Con la base gratuita GeoLite2 de MaxMind el mapa ubica el origen de cada ataque.',
   'Respaldos': 'Copias de la base de datos en la carpeta backups/ del proyecto.',

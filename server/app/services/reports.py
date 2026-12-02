@@ -53,6 +53,8 @@ DETAIL_LABELS = {
     "rutas_de_escaner": "Rutas de escáner o protegidas (24 h)", "eventos_web": "Eventos web (24 h)", "horas": "Horas revisadas", "correlacion": "Correlación",
     "proceso_conocido": "Regla de proceso conocido", "lista_de_amenazas": "En lista de redes maliciosas",
     "detras_de_proxy": "IP de un proxy o tunel", "ip_de_proxy": "IP de un proxy o tunel",
+    "rutas_sospechosas": "Rutas de escáner en la ventana", "bloqueo_automatico": "Bloqueo automático",
+    "bloqueo_sugerido": "Duración sugerida para el próximo bloqueo", "bloqueo_extendido": "Bloqueo extendido",
 }
 # El historial de la correlacion ya va resumido en "antes".
 DETAIL_SKIP = {"context", "senales", "eventos_web", "peticiones_waf", "rutas_de_escaner", "horas"}
@@ -109,9 +111,15 @@ def response_text(e, command) -> str:
     """Que se hizo con el evento, en una frase."""
     if e.status == "approved":
         action = ACTION_LABELS.get(e.suggested_action, e.suggested_action or "accion")
+        duration = (command.payload or {}).get("duration") if command is not None else None
+        if duration:
+            from app.services import blocking
+
+            action += f" por {blocking.label(duration)}"
+        who = "Automático" if e.decided_by == "automatico" else "Aprobado"
         if command is None:
-            return f"Aprobado: {action}"
-        text = f"Aprobado: {action}, {COMMAND_LABELS.get(command.status, command.status)}"
+            return f"{who}: {action}"
+        text = f"{who}: {action}, {COMMAND_LABELS.get(command.status, command.status)}"
         if command.status == "failed" and command.result:
             text += f" ({command.result[:200]})"
         return text

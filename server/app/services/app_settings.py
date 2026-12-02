@@ -13,6 +13,7 @@ de arreglarlo desde la misma pagina.
 """
 
 import io
+import ipaddress
 import os
 import re
 import secrets
@@ -134,6 +135,25 @@ CATALOG: tuple[Field, ...] = (
     Field("THREAT_INTEL_ENABLED", "threat_intel_enabled", "Listas de redes maliciosas", "Deteccion de intrusos", "bool",
           "Marca las conexiones y ataques que vienen de redes conocidas de spam y cibercrimen (Spamhaus DROP, se descarga una vez al dia).",
           applies="En la proxima descarga (una vez al dia)", section="Red"),
+    Field("AUTO_BLOCK_ENABLED", "auto_block_enabled", "Bloquear solo los ataques claros", "Bloqueo de IPs", "bool",
+          "Fuerza bruta (SSH, Proxmox o HTTP), escaneos de varias rutas de escaner, rutas protegidas, ataques "
+          "criticos del WAF en varias rutas e IPs de listas de redes maliciosas. Nunca un login exitoso ni la IP de "
+          "un proxy. Apagado, todo espera tu aprobacion.",
+          section="Bloqueo automatico"),
+    Field("AUTO_BLOCK_MAX", "auto_block_max", "Duracion maxima automatica", "Bloqueo de IPs", "choice",
+          "Cada bloqueo de la misma IP en 30 dias sube un escalon (5 min, 30 min, 1 hora, 6 horas, 24 horas, 3 dias, "
+          "1 semana). Solo, el panel no pasa de esta duracion; para mas tiempo lo apruebas tu.",
+          choices=("5m", "30m", "1h", "6h", "24h", "3d", "7d"),
+          choice_labels=("5 min", "30 min", "1 hora", "6 horas", "24 horas", "3 dias", "1 semana"),
+          section="Bloqueo automatico"),
+    Field("AUTO_BLOCK_PRIVATE", "auto_block_private", "Tambien IPs privadas", "Bloqueo de IPs", "bool",
+          "IPs de red local (192.168.x.x, 10.x.x.x...). Apagado por defecto: un proxy inverso o tu propio equipo "
+          "suelen estar en la red local. Para probar en un laboratorio, activalo.",
+          section="Bloqueo automatico"),
+    Field("AUTO_BLOCK_EXCLUDE", "auto_block_exclude", "Nunca bloquear solas", "Bloqueo de IPs", "str",
+          "IPs o rangos separados por coma que el panel nunca bloquea solo (tu IP fija, la oficina, un monitor "
+          "externo). Igual puedes bloquearlas a mano desde una alerta. Ej. 203.0.113.10, 198.51.100.0/24",
+          optional=True, section="Bloqueo automatico"),
     Field("VULN_SCAN_INTERVAL_SECONDS", "vuln_scan_interval_seconds", "Escaneo de vulnerabilidades cada", "Escaneos y alertas", "int",
           "Cada cuanto se revisan todos los hosts (ademas de cada inventario nuevo).",
           min=3600, max=604800, applies="Desde el proximo ciclo", unit="s"),
@@ -274,6 +294,13 @@ def parse(field: Field, raw) -> object:
         raise ValueError(f"{field.label}: no parece una direccion de correo")
     if field.key == "MAXMIND_ACCOUNT_ID" and value and not value.isdigit():
         raise ValueError(f"{field.label}: es un numero")
+    if field.key in ("AUTO_BLOCK_EXCLUDE", "TRUSTED_PROXIES") and value:
+        for item in value.replace(";", ",").replace(" ", ",").split(","):
+            try:
+                if item.strip():
+                    ipaddress.ip_network(item.strip(), strict=False)
+            except ValueError:
+                raise ValueError(f"{field.label}: '{item.strip()[:60]}' no es una IP ni un rango") from None
     return value
 
 

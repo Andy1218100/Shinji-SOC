@@ -44,6 +44,9 @@ async def ensure_columns(conn: AsyncConnection) -> None:
         "ALTER TABLE security_events ADD COLUMN IF NOT EXISTS geo_iso VARCHAR(2)",
         "ALTER TABLE security_events ADD COLUMN IF NOT EXISTS decided_by VARCHAR(64)",
         "ALTER TABLE security_events ADD COLUMN IF NOT EXISTS decided_at TIMESTAMPTZ",
+        "ALTER TABLE blocked_ips ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ",
+        "ALTER TABLE blocked_ips ADD COLUMN IF NOT EXISTS auto BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE blocked_ips ADD COLUMN IF NOT EXISTS decided_by VARCHAR(64)",
     ):
         await conn.execute(text(stmt))
 

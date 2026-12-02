@@ -121,7 +121,7 @@
 
 <section class="panel">
   <h2>IPs bloqueadas</h2>
-  <p class="section-desc">Bloqueos de fail2ban que aprobaste desde una alerta. El WAF en modo bloqueo corta peticiones una por una (403) y no aparece aca.</p>
+  <p class="section-desc">Bloqueos de fail2ban, aprobados por ti o automaticos. Cada uno vence solo; el maximo es 1 semana. El WAF en modo bloqueo corta peticiones una por una (403) y no aparece aca.</p>
   <div id="blocked-wrap">
     <div class="empty-state"><p>Cargando...</p></div>
   </div>
@@ -191,6 +191,21 @@ const LOCAL_KINDS = new Set(['new_listener', 'service_outbound', 'malicious_conn
 const ALLOW_KINDS = new Set(['new_listener', 'service_outbound']);
 const SEVERITY = { critical: ['crit', 'Critico'], warning: ['warn', 'Advertencia'], info: ['neutral', 'Info'] };
 const ACTION_TEXT = { block_ip: 'Bloquear la IP', kill_process: 'Terminar el proceso' };
+// Escalera de services/blocking.py: cada bloqueo de la misma IP en 30 dias sube un escalon.
+const DURATIONS = [['5m', '5 min'], ['30m', '30 min'], ['1h', '1 hora'], ['6h', '6 horas'], ['24h', '24 horas'], ['3d', '3 dias'], ['7d', '1 semana']];
+const ORDINAL = (n) => (n === 1 || n === 3) ? `${n}er` : `${n}o`;
+function durationSelect(attr, id, suggested, label) {
+  return `<select class="sm" ${attr}="${esc(id)}" aria-label="${esc(label)}">${DURATIONS.map(([k, t]) =>
+    `<option value="${k}"${k === suggested ? ' selected' : ''}>${t}${k === suggested ? ' (sugerido)' : ''}</option>`).join('')}</select>`;
+}
+function untilText(iso) {
+  if (!iso) return 'sin vencimiento';
+  const mins = Math.round((new Date(iso).getTime() - Date.now()) / 60000);
+  if (mins <= 0) return 'vencido, desbloqueando';
+  if (mins < 60) return `en ${mins} min`;
+  if (mins < 48 * 60) return `en ${Math.round(mins / 60)} h`;
+  return `en ${Math.round(mins / 1440)} dias`;
+}
 
 function flag(iso) {
   return /^[A-Za-z]{2}$/.test(iso || '') ? `<span class="fi fi-${esc(iso.toLowerCase())}"></span>` : '<span class="fi-none"></span>';
@@ -447,10 +462,14 @@ function statusInfo(ev) {
   if (ev.status === 'allowed') return ['neutral', 'Proceso conocido: solo historial'];
   if (ev.status === 'dismissed') return ['neutral', 'Descartada'];
   if (ev.status === 'approved') {
-    const done = ev.suggested_action === 'block_ip' ? `IP bloqueada en ${ev.host_name || 'el host'}` : 'Proceso terminado';
+    const auto = ev.decided_by === 'automatico';
+    const dur = ev.command_duration ? ` ${ev.command_duration}` : '';
+    const done = ev.suggested_action === 'block_ip'
+      ? `${auto ? 'Bloqueada sola' : 'IP bloqueada'}${dur} en ${ev.host_name || 'el host'}` : 'Proceso terminado';
     if (ev.command_status === 'done') return ['ok', done];
     if (ev.command_status === 'failed') return ['crit', `El agente no pudo: ${ev.command_result || 'sin detalle'}`];
-    return ['warn', 'Aprobada: esperando al agente'];
+    if (!ev.command_status && (ev.detail || {}).bloqueo_extendido) return ['ok', `Bloqueo extendido: ${ev.detail.bloqueo_extendido}`];
+    return ['warn', auto ? `Bloqueo automatico${dur}: esperando al agente` : 'Aprobada: esperando al agente'];
   }
   if (ev.suggested_action) return [SEVERITY[ev.severity]?.[0] || 'warn', 'Espera tu decision'];
   return ['neutral', 'Abierta: solo aviso, sin accion automatica'];
@@ -493,6 +512,18 @@ function siemFacts(ev) {
   }
   if (d.correlacion) parts.push(`<span class="signal bad">Correlacion: ${esc(d.correlacion)}</span>`);
   return `<div class="facts">${parts.join(' · ')}</div>`;
+}
+
+function blockFacts(ev) {
+  const d = ev.detail || {};
+  if (d.bloqueo_automatico) {
+    const more = d.bloqueo_sugerido ? ` La escalera sugiere ${esc(d.bloqueo_sugerido)}: alargalo en "IPs bloqueadas".` : '';
+    return `<div class="facts"><span class="signal bad">Bloqueo automatico: ${esc(d.bloqueo_automatico)}</span>${more}</div>`;
+  }
+  if (ev.status === 'open' && ev.suggested_action === 'block_ip' && ev.block_previous) {
+    return `<div class="facts">Esta IP ya fue bloqueada ${esc(ev.block_previous)} ${ev.block_previous === 1 ? 'vez' : 'veces'} en 30 dias.</div>`;
+  }
+  return '';
 }
 
 function wafFacts(ev) {
@@ -551,7 +582,10 @@ function actionsCell(ev) {
   const report = `<a class="btn sm ghost" href="${esc(reportUrl(`/api/v1/security-events/${encodeURIComponent(ev.id)}/report.pdf`, {}))}" title="Reporte del incidente en PDF">Reporte PDF</a>`;
   if (!isAdmin) return `<div class="row-actions">${report}</div>`;
   const btns = [];
-  if (ev.status === 'open' && ev.suggested_action) btns.push(`<button class="sm primary" data-approve="${esc(ev.id)}">${esc(ACTION_TEXT[ev.suggested_action] || ev.suggested_action)}</button>`);
+  if (ev.status === 'open' && ev.suggested_action === 'block_ip') {
+    btns.push(`<span class="block-pick">${durationSelect('data-dur-for', ev.id, ev.block_suggested || '5m', 'Duracion del bloqueo')}`
+      + `<button class="sm primary" data-approve="${esc(ev.id)}" title="Bloquear la IP con fail2ban por el tiempo elegido">Bloquear</button></span>`);
+  } else if (ev.status === 'open' && ev.suggested_action) btns.push(`<button class="sm primary" data-approve="${esc(ev.id)}">${esc(ACTION_TEXT[ev.suggested_action] || ev.suggested_action)}</button>`);
   if (canAllow(ev)) btns.push(`<button class="sm" data-allow="${esc(ev.id)}" title="Este programa normalmente abre puertos: sus eventos quedan como info, sin avisar">Es normal</button>`);
   if (ev.status === 'open') btns.push(`<button class="sm ghost" data-dismiss="${esc(ev.id)}">Descartar</button>`);
   btns.push(report);
@@ -606,7 +640,7 @@ function renderEvents() {
           <td>${esc(ev.host_name || '-')}</td>
           <td><div>${esc(kindLabel(ev.kind))}</div><span class="badge ${sevCls}">${esc(sevText)}</span></td>
           <td>${originCell(ev)}</td>
-          <td>${whoFacts(ev)}${wafFacts(ev)}${siemFacts(ev)}<div class="ai-text">${aiCell(ev)}</div></td>
+          <td>${whoFacts(ev)}${wafFacts(ev)}${siemFacts(ev)}${blockFacts(ev)}<div class="ai-text">${aiCell(ev)}</div></td>
           <td><span class="badge ${stCls} status-badge">${esc(stText)}</span></td>
           <td>${actionsCell(ev)}</td></tr>`;
       }).join('')}</tbody>
@@ -635,8 +669,13 @@ document.querySelectorAll('#event-tabs [data-tab]').forEach(btn => btn.addEventL
 }));
 
 async function approve(id) {
-  const res = await adminAction(`/api/v1/security-events/${encodeURIComponent(id)}/approve`);
-  if (res) { toast('Aprobado: el agente lo aplica en unos segundos.', 'success'); loadEvents(); loadBlocked(); }
+  const sel = document.querySelector(`[data-dur-for="${CSS.escape(id)}"]`);
+  const q = sel ? `?duration=${encodeURIComponent(sel.value)}` : '';
+  const res = await adminAction(`/api/v1/security-events/${encodeURIComponent(id)}/approve${q}`);
+  if (res) {
+    const what = sel ? `Bloqueo de ${sel.options[sel.selectedIndex].text.replace(' (sugerido)', '')} aprobado` : 'Aprobado';
+    toast(`${what}: el agente lo aplica en unos segundos.`, 'success'); loadEvents(); loadBlocked();
+  }
 }
 async function dismiss(id) {
   const res = await adminAction(`/api/v1/security-events/${encodeURIComponent(id)}/dismiss`);
@@ -737,19 +776,32 @@ async function loadBlocked() {
   } catch (e) { wrap.innerHTML = '<div class="empty-state"><p>No se pudo cargar las IPs bloqueadas.</p></div>'; return; }
   if (!rows.length) { wrap.innerHTML = '<div class="empty-state"><p>Sin IPs bloqueadas.</p></div>'; return; }
   wrap.innerHTML = `
-    <table class="data">
-      <thead><tr><th>IP</th><th>Pais</th><th>Host</th><th>Desde</th><th>Motivo</th><th></th></tr></thead>
+    <table class="data blocked-table">
+      <thead><tr><th>IP</th><th>Pais</th><th>Host</th><th>Desde</th><th>Vence</th><th>Motivo</th><th></th></tr></thead>
       <tbody>${rows.map(b => `<tr>
         <td class="mono">${esc(b.ip)}</td>
         <td>${flag(b.iso)} ${esc(b.country || '-')}</td>
         <td>${esc(b.host_name || '-')}</td>
         <td>${formatDate(b.blocked_at)}</td>
-        <td>${esc(b.reason || '-')}</td>
-        <td>${isAdmin ? `<button class="sm ghost" data-unblock="${esc(b.id)}">Desbloquear</button>` : ''}</td></tr>`).join('')}</tbody>
+        <td>${b.expires_at ? `${formatDate(b.expires_at)}<div class="muted small">${esc(untilText(b.expires_at))}</div>` : '<span class="muted">anterior a la duracion</span>'}</td>
+        <td>${esc(b.reason || '-')}
+          <div class="muted small">${b.auto ? '<span class="badge warn">Automatico</span> ' : (b.decided_by ? `${esc(b.decided_by)} · ` : '')}${esc(ORDINAL(b.previous || 1))} bloqueo en 30 dias</div></td>
+        <td>${isAdmin ? `<div class="row-actions">${b.expires_at ? `<span class="block-pick">${durationSelect('data-extend-dur', b.id, b.suggested || '30m', 'Nueva duracion desde ahora')}`
+          + `<button class="sm" data-extend="${esc(b.id)}" title="Bloquear mas tiempo: el plazo nuevo corre desde ahora (tope: 1 semana desde que empezo)">Alargar</button></span>` : ''}`
+          + `<button class="sm ghost" data-unblock="${esc(b.id)}">Desbloquear</button></div>` : ''}</td></tr>`).join('')}</tbody>
     </table>`;
   wrap.querySelectorAll('[data-unblock]').forEach(b => b.addEventListener('click', async () => {
     const res = await adminAction(`/api/v1/blocked-ips/${encodeURIComponent(b.dataset.unblock)}/unblock`);
     if (res) { toast('Desbloqueo enviado al agente.', 'success'); loadBlocked(); }
+  }));
+  wrap.querySelectorAll('[data-extend]').forEach(b => b.addEventListener('click', async () => {
+    const id = b.dataset.extend;
+    const sel = wrap.querySelector(`[data-extend-dur="${CSS.escape(id)}"]`);
+    const res = await adminAction(`/api/v1/blocked-ips/${encodeURIComponent(id)}/extend?duration=${encodeURIComponent(sel.value)}`);
+    if (!res) return;
+    let until = '';
+    try { const data = await res.json(); until = data.expires_at ? ` hasta ${formatDate(data.expires_at)}` : ''; } catch (e) {}
+    toast(`Bloqueo extendido${until}.`, 'success'); loadBlocked();
   }));
 }
 

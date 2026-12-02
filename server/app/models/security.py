@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, JSON, String, Text, func
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, JSON, String, Text, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -70,6 +70,11 @@ class BlockedIP(Base):
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     blocked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     unblocked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Vence aca (services/blocking.py manda el desbloqueo). Sin valor: bloqueo
+    # anterior a la duracion, que fail2ban soltaba a la hora.
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    auto: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    decided_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
 class AuthAttempt(Base):

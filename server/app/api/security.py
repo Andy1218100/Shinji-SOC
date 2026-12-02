@@ -14,7 +14,7 @@ from app.models.host import Host
 from app.models.security import AttackHit, BlockedIP, Command, KnownProcess, SecurityEvent
 from app.models.user import User
 from app.schemas.security import AllowProcessRequest, BlockedIPOut, KnownProcessOut, SecurityEventOut
-from app.services import attack_map, auth, availability, geoip, known_processes, reports
+from app.services import attack_map, auth, availability, blocking, geoip, known_processes, reports
 from app.services.attack_map import attack_hits_bus
 from app.services.event_bus import security_events_bus
 
@@ -84,6 +84,8 @@ async def list_security_events(
         rows = (await db.execute(select(Command).where(Command.security_event_id.in_(ids))
                                  .order_by(Command.created_at))).scalars().all()
         commands = {c.security_event_id: c for c in rows}  # el ultimo gana
+    previous = await blocking.previous_by_ip(
+        db, {e.source_ip for e in events if e.suggested_action == "block_ip" and e.source_ip})
     out = []
     for e in events:
         item = SecurityEventOut.model_validate(e)
@@ -91,6 +93,11 @@ async def list_security_events(
         cmd = commands.get(e.id)
         if cmd is not None:
             item.command_status, item.command_result = cmd.status, (cmd.result or "")[:300] or None
+            if cmd.action == "block_ip" and (cmd.payload or {}).get("duration"):
+                item.command_duration = blocking.label(cmd.payload["duration"])
+        if e.suggested_action == "block_ip" and e.source_ip:
+            item.block_previous = previous.get(e.source_ip, 0)
+            item.block_suggested = blocking.step(item.block_previous)
         out.append(item)
     return out
 
@@ -168,8 +175,10 @@ async def delete_known_process(rule_id: str, db: AsyncSession = Depends(get_db))
 
 
 @router.post("/security-events/{event_id}/approve")
-async def approve_security_event(event_id: str, db: AsyncSession = Depends(get_db),
-                                 admin: User = Depends(require_admin)):
+async def approve_security_event(event_id: str, duration: str | None = Query(default=None),
+                                 db: AsyncSession = Depends(get_db), admin: User = Depends(require_admin)):
+    """duration (solo bloqueos): 5m, 30m, 1h, 6h, 24h, 3d o 7d. Sin ella, la
+    que propone la escalera segun los bloqueos anteriores de la IP."""
     event = (
         await db.execute(select(SecurityEvent).where(SecurityEvent.id == event_id))
     ).scalar_one_or_none()
@@ -177,23 +186,34 @@ async def approve_security_event(event_id: str, db: AsyncSession = Depends(get_d
         raise HTTPException(status_code=404, detail="Evento no encontrado")
     if not event.suggested_action:
         raise HTTPException(status_code=400, detail="Este evento no tiene una accion sugerida")
+    now = datetime.now(timezone.utc)
 
     if event.suggested_action == "block_ip":
-        payload = {"ip": event.source_ip}
+        if duration is not None and duration not in blocking.SECONDS:
+            raise HTTPException(status_code=400, detail="Duracion invalida (5m, 30m, 1h, 6h, 24h, 3d o 7d)")
+        previous = await blocking.previous_blocks(db, event.source_ip, now)
+        key = duration or blocking.step(previous)
+        active = await blocking.active_block(db, event.host_id, event.source_ip)
+        if active is not None:
+            # Ya esta bloqueada en ese host: solo se alarga el plazo.
+            until = blocking.extend(active, key, now)
+            event.status = "approved"
+            event.decided_by, event.decided_at = admin.username, now
+            event.detail = {**(event.detail or {}),
+                            "bloqueo_extendido": f"{blocking.label(key)} (ya estaba bloqueada)"}
+            await db.commit()
+            return {"status": "ok", "extended_until": until.isoformat()}
+        command = blocking.block_command(event.host_id, event.source_ip, key, event_id=event.id,
+                                         by=admin.username, previous=previous)
     elif event.suggested_action == "kill_process":
-        payload = {"pid": event.detail.get("pid"), "cmdline": event.detail.get("cmdline")}
+        command = Command(host_id=event.host_id, security_event_id=event.id, action="kill_process",
+                          payload={"pid": event.detail.get("pid"), "cmdline": event.detail.get("cmdline")})
     else:
         raise HTTPException(status_code=400, detail="Accion sugerida desconocida")
 
-    command = Command(
-        host_id=event.host_id,
-        security_event_id=event.id,
-        action=event.suggested_action,
-        payload=payload,
-    )
     db.add(command)
     event.status = "approved"
-    event.decided_by, event.decided_at = admin.username, datetime.now(timezone.utc)
+    event.decided_by, event.decided_at = admin.username, now
     await db.commit()
     return {"status": "ok", "command_id": str(command.id)}
 
@@ -218,13 +238,35 @@ async def list_blocked_ips(db: AsyncSession = Depends(get_db)):
         select(BlockedIP).where(BlockedIP.unblocked_at.is_(None)).order_by(BlockedIP.blocked_at.desc())
     )
     names = await _host_names(db)
+    rows = result.scalars().all()
+    previous = await blocking.previous_by_ip(db, {b.ip for b in rows})
     out = []
-    for b in result.scalars().all():
+    for b in rows:
         item = BlockedIPOut.model_validate(b)
         geo = geoip.lookup(b.ip)
         item.host_name, item.country, item.iso = names.get(b.host_id), geo.country, geo.iso
+        item.previous = previous.get(b.ip, 1)
+        item.suggested = blocking.step(item.previous)
         out.append(item)
     return out
+
+
+@router.post("/blocked-ips/{blocked_id}/extend")
+async def extend_block(blocked_id: str, duration: str = Query(...), db: AsyncSession = Depends(get_db),
+                       admin: User = Depends(require_admin)):
+    """Bloquear mas tiempo: el plazo nuevo corre desde ahora, con tope de 1
+    semana desde que empezo el bloqueo (lo que fail2ban lo mantiene)."""
+    if duration not in blocking.SECONDS:
+        raise HTTPException(status_code=400, detail="Duracion invalida (5m, 30m, 1h, 6h, 24h, 3d o 7d)")
+    blocked = (await db.execute(select(BlockedIP).where(BlockedIP.id == blocked_id))).scalar_one_or_none()
+    if blocked is None or blocked.unblocked_at is not None:
+        raise HTTPException(status_code=404, detail="Ese bloqueo ya no esta activo")
+    if blocked.expires_at is None:
+        raise HTTPException(status_code=400, detail="Bloqueo anterior a la duracion: fail2ban lo suelta a la hora")
+    until = blocking.extend(blocked, duration)
+    blocked.decided_by = admin.username
+    await db.commit()
+    return {"status": "ok", "expires_at": until.isoformat()}
 
 
 @router.post("/blocked-ips/{blocked_id}/unblock", dependencies=[Depends(require_admin)])

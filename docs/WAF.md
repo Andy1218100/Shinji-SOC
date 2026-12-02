@@ -160,7 +160,7 @@ pkill -f "http.server 8099"
 
 Por cada petición que supera el umbral de CRS: hora, IP, método, ruta, host, código de respuesta, si se bloqueó, el puntaje y hasta 8 reglas (número, descripción, tipo de ataque y el fragmento que coincidió, hasta 200 caracteres). **Nunca** manda las cabeceras (llevan cookies de sesión) ni los cuerpos.
 
-En el panel, las peticiones de una misma IP se juntan en un solo evento mientras siga abierto. Si el evento incluye inyección SQL, ejecución de comandos, inclusión de archivos o XSS, es **crítico**; si no, advertencia. La acción sugerida es bloquear la IP con fail2ban (requiere aprobación), salvo que sea una IP de Cloudflare.
+En el panel, las peticiones de una misma IP se juntan en un solo evento mientras siga abierto. Si el evento incluye inyección SQL, ejecución de comandos, inclusión de archivos o XSS, es **crítico**; si no, advertencia. La acción sugerida es bloquear la IP con fail2ban, salvo que sea una IP de Cloudflare. Requiere aprobación, salvo un ataque crítico con más de una ruta o tipo de ataque, que se bloquea solo 5 min ([bloqueo automático](REFERENCIA.md#bloqueo-automático)).
 
 En el servidor, el registro completo queda en `/var/log/shinji-soc-waf/audit.log`: una línea JSON por petición sospechosa, legible solo por root, `www-data` y el grupo `adm`. Rota cada día y guarda 7 días. No guarda el cuerpo de las peticiones, pero sí sus cabeceras y, a veces, la respuesta de la aplicación.
 

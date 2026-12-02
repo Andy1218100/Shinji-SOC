@@ -158,11 +158,38 @@ Para que el log traiga la IP real:
 
 ## Eventos de seguridad y bloqueos
 
-Cada detección genera un evento con una explicación de la IA y una acción sugerida: bloquear la IP o terminar el proceso. **Nada se bloquea solo:** un admin aprueba cada acción en **Seguridad**. Al aprobar, el servidor deja un comando en cola; el agente lo recoge en su siguiente consulta (cada 10 s) y lo ejecuta.
+Cada detección genera un evento con una explicación de la IA y una acción sugerida: bloquear la IP o terminar el proceso. Un admin aprueba la acción en **Seguridad**; la única excepción es el [bloqueo automático](#bloqueo-automático), corto y solo para ataques claros. Al aprobar, el servidor deja un comando en cola; el agente lo recoge en su siguiente consulta (cada 10 s) y lo ejecuta. Terminar un proceso siempre requiere aprobación.
 
-En **Seguridad > Alertas**, las pestañas separan lo que espera una decisión (tiene acción y nadie la aprobó ni descartó), lo abierto, lo que es solo historial (procesos conocidos) y lo resuelto. El estado dice qué pasó de verdad: "IP bloqueada en AMP" cuando el agente confirmó, "El agente no pudo: ..." con su error, o "Aprobada: esperando al agente". El WAF en modo bloqueo corta peticiones una por una con un 403 y no figura como IP bloqueada.
+En **Seguridad > Alertas**, las pestañas separan lo que espera una decisión (tiene acción y nadie la aprobó ni descartó), lo abierto, lo que es solo historial (procesos conocidos) y lo resuelto. El estado dice qué pasó de verdad: "IP bloqueada 6 horas en AMP" cuando el agente confirmó, "Bloqueada sola 5 min en AMP" si fue automático, "El agente no pudo: ..." con su error, o "Aprobada: esperando al agente". El WAF en modo bloqueo corta peticiones una por una con un 403 y no figura como IP bloqueada.
 
-El bloqueo usa fail2ban con un jail propio (`shinjisoc`) que no detecta nada por su cuenta: solo recibe los bloqueos aprobados en el panel. El agente corre como un usuario sin privilegios; su `sudoers` solo le permite `fail2ban-client set * banip/unbanip *`, terminar procesos con `kill_process.sh`, dar lectura a logs con `grant_log_access.sh`, leer las conexiones con `ss -tunapH` y cambiar el modo del WAF (`shinji-soc-waf modo deteccion|bloqueo`, desde la página del host con MFA).
+### Duración y escalado
+
+Cada bloqueo de IP tiene una duración: 5 min, 30 min, 1 hora, 6 horas, 24 horas, 3 días o 1 semana. Al aprobar, eliges la duración junto al botón **Bloquear**; el panel propone la que sigue en la escalera según los bloqueos que tuvo esa IP en los últimos 30 días, en cualquier host: el primero, 5 min; el segundo, 30 min; el tercero, 1 hora, y así hasta 1 semana.
+
+En **Seguridad > IPs bloqueadas** se ve cuándo vence cada bloqueo y cuántos lleva la IP. **Alargar** cambia el vencimiento: el plazo nuevo corre desde ese momento, con tope de 1 semana desde que empezó el bloqueo, y no hace falta que el agente haga nada. **Desbloquear** lo termina antes. Al vencer, el panel manda el desbloqueo al agente en el siguiente ciclo de alertas (cada 30 s por defecto, `ALERT_EVAL_INTERVAL_SECONDS`), y el agente lo aplica en su siguiente consulta.
+
+El tope de 1 semana es el `bantime` del jail: si el panel está caído cuando vence un bloqueo, fail2ban suelta la IP igual a la semana. Según el código de fail2ban (rama `master`, `restoreCurrentBans` en `fail2ban/server/jail.py` y `_getCurrentBans` en `fail2ban/server/database.py`), al reiniciarse restaura los bloqueos que no vencieron. No verifiqué que la versión empaquetada de cada distribución haga lo mismo.
+
+### Bloqueo automático
+
+Con **Configuración > Bloqueo de IPs > Bloquear solo los ataques claros** (`AUTO_BLOCK_ENABLED`, activado por defecto), el panel bloquea la IP sin esperar aprobación, y solo por poco tiempo: hasta **Duración máxima automática** (`AUTO_BLOCK_MAX`, 5 min por defecto). Si la IP vuelve a atacar después de que vence, es un evento nuevo y un bloqueo nuevo: el automático se queda en 5 min y el evento dice qué duración sugiere la escalera, para que la alargues tú. Con `AUTO_BLOCK_MAX` más alto, el panel también escala solo hasta ese límite.
+
+Se bloquean solos:
+
+| Evento | Condición |
+|---|---|
+| Fuerza bruta por SSH o la web de Proxmox | al pasar el umbral de logins fallidos |
+| Fuerza bruta HTTP | al pasar el umbral de peticiones |
+| Escaneo de rutas web | 3 rutas de escáner distintas (`/.env`, `/.git`, `/wp-login.php`...) dentro de la ventana del IDS. Una sola ruta, o muchos 404, lo decides tú |
+| Acceso a una ruta protegida | siempre |
+| Ataque web (WAF) | crítico, con 3 peticiones o más y más de una ruta o tipo de ataque. Una regla repetida en una sola ruta puede ser un falso positivo |
+| Cualquier evento que sugiere bloquear | si la IP está en Spamhaus DROP |
+
+Nunca se bloquean solos: los logins exitosos (login después de fallos, login desde una IP que atacó la web), las IPs de Cloudflare o de un proxy de confianza, las IPs privadas (salvo **También IPs privadas**, `AUTO_BLOCK_PRIVATE`) y las de **Nunca bloquear solas** (`AUTO_BLOCK_EXCLUDE`, IPs o rangos separados por coma). Agrega ahí tu IP fija, la de la oficina o un monitor externo: el bloqueo es en el firewall del host y corta todo, también SSH.
+
+El evento queda resuelto con "Bloqueo automatico: 5 min (1er bloqueo de esta IP en 30 dias): fuerza bruta: 6 logins fallidos en 600 s", el aviso de Telegram, ntfy o correo lo dice, y el reporte del incidente lo registra como "Automático".
+
+El bloqueo usa fail2ban con un jail propio (`shinjisoc`) que no detecta nada por su cuenta: solo recibe los bloqueos del panel. El agente corre como un usuario sin privilegios; su `sudoers` solo le permite `fail2ban-client set * banip/unbanip *`, terminar procesos con `kill_process.sh`, dar lectura a logs con `grant_log_access.sh`, leer las conexiones con `ss -tunapH` y cambiar el modo del WAF (`shinji-soc-waf modo deteccion|bloqueo`, desde la página del host con MFA).
 
 ## Descubrimiento automático del agente
 
@@ -411,7 +438,9 @@ docker compose exec server python -m scripts.simulate_attack --clean
 
 - La detección cuenta eventos en ventanas de tiempo: puede haber falsos positivos con tráfico legítimo raro, y no detecta ataques más sofisticados.
 - Los logs web tienen que estar en formato *combined*.
-- La vigilancia de procesos usa una lista fija de binarios sospechosos: una aplicación que lanza procesos legítimamente puede generar falsos positivos. Por eso nada se ejecuta sin aprobación.
+- La vigilancia de procesos usa una lista fija de binarios sospechosos: una aplicación que lanza procesos legítimamente puede generar falsos positivos. Por eso terminar un proceso siempre requiere aprobación; lo único automático es el bloqueo corto de IPs en ataques claros.
+- Detrás de un túnel o un proxy (Cloudflare, por ejemplo), el tráfico entra desde la IP del túnel: bloquear la IP real del visitante en el firewall del host no lo frena. Ahí corta el WAF en modo bloqueo.
+- Los agentes toman el tope de 1 semana al actualizarse (cada hora, ver [AGENTE.md](AGENTE.md#actualización-automática)). Hasta entonces el jail mantiene el `bantime` anterior, 1 hora: un bloqueo más largo se suelta a la hora aunque el panel lo muestre activo.
 - El escaneo de vulnerabilidades necesita saber la versión de Debian del servidor; sin ella, ese servidor no se escanea, para no comparar contra la release equivocada.
 - La IA local es un modelo de 3B parámetros: sus textos se validan, pero pueden ser imprecisos. Los datos (CVE, versiones) siempre vienen de OSV.
 - De cada evento se guarda quién lo aprobó, descartó o marcó como conocido y cuándo, pero no hay un registro de auditoría general de las acciones en el panel.

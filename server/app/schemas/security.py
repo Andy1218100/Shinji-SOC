@@ -31,6 +31,11 @@ class SecurityEventOut(BaseModel):
     host_name: str | None = None
     command_status: str | None = None
     command_result: str | None = None
+    command_duration: str | None = None  # texto: "5 min", "1 hora"...
+    # Bloqueos de la IP en los ultimos 30 dias y la duracion que propone la
+    # escalera para el proximo (services/blocking.py).
+    block_previous: int = 0
+    block_suggested: str | None = None
 
     class Config:
         from_attributes = True
@@ -82,6 +87,13 @@ class BlockedIPOut(BaseModel):
     reason: str | None
     blocked_at: datetime
     unblocked_at: datetime | None
+    expires_at: datetime | None = None
+    auto: bool = False
+    decided_by: str | None = None
+    # Bloqueos de esta IP en los ultimos 30 dias (con este) y el escalon que
+    # sigue, para "Bloquear mas tiempo".
+    previous: int = 0
+    suggested: str | None = None
     host_name: str | None = None
     country: str | None = None
     iso: str | None = None

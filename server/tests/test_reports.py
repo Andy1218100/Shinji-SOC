@@ -28,7 +28,7 @@ def event(**kw):
 
 
 def command(**kw):
-    base = dict(action="block_ip", status="done", result="IP bloqueada con fail2ban",
+    base = dict(action="block_ip", status="done", result="IP bloqueada con fail2ban", payload={"ip": "203.0.113.7"},
                 created_at=NOW - timedelta(minutes=5), completed_at=NOW - timedelta(minutes=4))
     base.update(kw)
     return SimpleNamespace(**base)
@@ -58,6 +58,9 @@ class TextTests(unittest.TestCase):
         self.assertIn("fail2ban no esta", failed)
         self.assertIn("Pendiente", reports.response_text(event(status="open"), None))
         self.assertIn("Descartado", reports.response_text(event(status="dismissed"), None))
+        auto = reports.response_text(event(decided_by="automatico"),
+                                     command(payload={"ip": "203.0.113.7", "duration": "5m", "auto": True}))
+        self.assertTrue(auto.startswith("Automático: bloquear la IP por 5 min"), auto)
 
     def test_detail_rows(self):
         rows = dict(reports.detail_rows(event().detail))

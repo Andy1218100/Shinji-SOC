@@ -57,7 +57,7 @@ if [ -n "${LAB_SSH_USER:-}" ] && [ -n "${LAB_SSH_PASS:-}" ]; then
   if sshpass -p "$LAB_SSH_PASS" ssh "${SSH_OPTS[@]}" "$LAB_SSH_USER@$TARGET" true; then
     echo "login correcto: el panel deberia marcar 'login despues de fallos' y 'login desde una IP que antes ataco la web'"
   else
-    echo "no se pudo entrar: revisa la cuenta, o si fail2ban ya bloqueo esta IP (sudo fail2ban-client set sshd unbanip TU_IP)"
+    echo "no se pudo entrar: revisa la cuenta, o si esta IP quedo bloqueada (el panel la bloquea 5 min si 'Tambien IPs privadas' esta activo: Seguridad > IPs bloqueadas; o el jail sshd: sudo fail2ban-client set sshd unbanip TU_IP)"
   fi
 else
   paso "4. Omitido: exporta LAB_SSH_USER y LAB_SSH_PASS para probar el login despues de los fallos"

@@ -595,6 +595,30 @@ button.sm, .btn.sm {
   display: flex;
   gap: var(--space-2);
 }
+.blocked-table .row-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.blocked-table button.sm, .block-pick button.sm {
+  white-space: nowrap;
+}
+/* Duracion + boton de bloqueo, como un solo control. */
+.block-pick {
+  display: inline-flex;
+  align-items: stretch;
+}
+.block-pick select.sm {
+  width: auto;
+  padding: 2px 6px;
+  font-size: var(--text-xs);
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  border-right: none;
+}
+.block-pick button.sm {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
 
 /* Inputs — every native control carries the same surface, so no field
    ships with the browser's default gray. */

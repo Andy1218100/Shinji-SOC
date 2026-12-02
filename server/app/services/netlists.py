@@ -68,7 +68,7 @@ def parse_ip(value: str | None):
     return ip
 
 
-def _networks(text: str) -> list:
+def _networks(text: str, what: str = "TRUSTED_PROXIES") -> list:
     nets = []
     for item in text.replace(";", ",").replace(" ", ",").split(","):
         item = item.strip()
@@ -77,7 +77,7 @@ def _networks(text: str) -> list:
         try:
             nets.append(ipaddress.ip_network(item, strict=False))
         except ValueError:
-            logger.warning("Proxy de confianza invalido en TRUSTED_PROXIES: %s", item)
+            logger.warning("IP o rango invalido en %s: %s", what, item)
     return nets
 
 
