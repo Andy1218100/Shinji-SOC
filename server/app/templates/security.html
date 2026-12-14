@@ -464,6 +464,11 @@ function connectHits() {
 // ------------------------------------------------------------- alertas
 let events = [];
 let currentTab = 'pending';
+// Hasta que el usuario elige una pestaña, la primera carga abre la que
+// tiene algo: si nada espera decision pero hay alertas abiertas sin accion
+// (eventos del sistema, IPs de Cloudflare), "Abiertas".
+let tabChosen = false;
+let eventsLoaded = false;
 const TAB_DESC = {
   pending: 'Alertas con una accion disponible (bloquear la IP o terminar el proceso) que todavia nadie aprobo ni descarto.',
   open: 'Todo lo abierto, tenga o no una accion automatica.',
@@ -647,7 +652,12 @@ function renderEvents() {
   document.getElementById('tab-desc').textContent = TAB_DESC[currentTab];
   const rows = events.filter(inTab[currentTab]);
   if (!rows.length) {
-    wrap.innerHTML = `<div class="empty-state"><p>${currentTab === 'pending' ? 'Nada espera tu decision.' : 'Sin eventos en esta vista.'}</p></div>`;
+    const openOnly = currentTab === 'pending' ? events.filter(inTab.open).length : 0;
+    const hint = openOnly
+      ? ` <button class="link-button" type="button" data-goto-tab="open">Ver ${openOnly} abierta${openOnly === 1 ? '' : 's'} sin accion automatica</button>`
+      : '';
+    wrap.innerHTML = `<div class="empty-state"><p>${currentTab === 'pending' ? 'Nada espera tu decision.' : 'Sin eventos en esta vista.'}${hint}</p></div>`;
+    wrap.querySelector('[data-goto-tab]')?.addEventListener('click', (e) => selectTab(e.target.dataset.gotoTab, true));
     return;
   }
   wrap.innerHTML = `
@@ -682,14 +692,31 @@ async function loadEvents() {
     document.getElementById('events-wrap').innerHTML = '<div class="empty-state"><p>No se pudo cargar los eventos. Revisa que el servidor este corriendo.</p></div>';
     return;
   }
+  if (!eventsLoaded && !tabChosen && !events.some(inTab.pending) && events.some(inTab.open)) currentTab = 'open';
+  eventsLoaded = true;
+  markTab();
+  renderEvents();
+  // El contador del menu (app.js) solo se calculaba al cargar la pagina:
+  // aprobar, descartar o un evento nuevo lo dejaban desactualizado.
+  if (typeof refreshNavBadge === 'function') refreshNavBadge();
+}
+
+function markTab() {
+  document.querySelectorAll('#event-tabs [data-tab]').forEach(b => {
+    const on = b.dataset.tab === currentTab;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', String(on));
+  });
+}
+
+function selectTab(tab, byUser) {
+  currentTab = tab;
+  if (byUser) tabChosen = true;
+  markTab();
   renderEvents();
 }
 
-document.querySelectorAll('#event-tabs [data-tab]').forEach(btn => btn.addEventListener('click', () => {
-  currentTab = btn.dataset.tab;
-  document.querySelectorAll('#event-tabs [data-tab]').forEach(b => b.classList.toggle('active', b === btn));
-  renderEvents();
-}));
+document.querySelectorAll('#event-tabs [data-tab]').forEach(btn => btn.addEventListener('click', () => selectTab(btn.dataset.tab, true)));
 
 async function approve(id) {
   const sel = document.querySelector(`[data-dur-for="${CSS.escape(id)}"]`);
