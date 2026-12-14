@@ -1326,7 +1326,10 @@ table.data .num { text-align: right; font-variant-numeric: tabular-nums; width: 
 .mono { font-variant-numeric: tabular-nums; font-family: ui-monospace, "SFMono-Regular", Consolas, monospace; font-size: 12.5px; }
 .muted { color: var(--text-muted); }
 .small { font-size: var(--text-xs); }
-.ip-cell { display: inline-flex; align-items: center; gap: 6px; }
+/* La IP puede pasar a una segunda linea (IPv6): la bandera queda arriba. */
+.ip-cell { display: inline-flex; align-items: flex-start; gap: 6px; max-width: 100%; }
+.ip-cell .mono { min-width: 0; overflow-wrap: anywhere; }
+.ip-cell .fi, .ip-cell .fi-none { margin-top: 0.2em; }
 .fi { border-radius: 2px; flex-shrink: 0; }
 .fi-none { display: inline-block; width: 1.333em; height: 1em; border-radius: 2px; background: var(--surface-3); vertical-align: middle; }
 

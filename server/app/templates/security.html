@@ -228,6 +228,9 @@ function untilText(iso) {
 function flag(iso) {
   return /^[A-Za-z]{2}$/.test(iso || '') ? `<span class="fi fi-${esc(iso.toLowerCase())}"></span>` : '<span class="fi-none"></span>';
 }
+// Una IPv6 no tiene espacios: sin un punto de corte despues de cada ":" no
+// cabe en su columna y se monta sobre la siguiente.
+function ipText(ip) { return esc(ip).replace(/:/g, ':<wbr>'); }
 const pad = (n) => String(n).padStart(2, '0');
 function hhmmss(iso) { const d = new Date(iso); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; }
 function formatDate(iso) { const d = new Date(iso); return `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`; }
@@ -375,7 +378,7 @@ function renderTopIps(rows) {
   if (!rows.length) { el.innerHTML = '<tr><td colspan="3" class="muted">Sin intentos en las ultimas 24 horas.</td></tr>'; return; }
   el.innerHTML = rows.map(r => `
     <tr><td class="num">${fmt(r.hits)}</td>
-      <td><span class="ip-cell">${flag(r.iso)} <span class="mono">${esc(r.ip)}</span></span></td>
+      <td><span class="ip-cell">${flag(r.iso)} <span class="mono">${ipText(r.ip)}</span></span></td>
       <td>${(r.services || []).map(svcChip).join(' ')}</td></tr>`).join('');
 }
 
@@ -391,7 +394,7 @@ function feedRow(h, fresh) {
   const o = OUTCOMES[h.outcome] || { cls: 'neutral', text: h.outcome };
   return `<tr class="${fresh ? 'feed-new' : ''}">
     <td class="mono">${hhmmss(h.ts)}</td>
-    <td class="mono">${esc(h.ip)}</td>
+    <td class="mono">${ipText(h.ip)}</td>
     <td>${flag(h.iso)} ${esc(h.country || '-')}</td>
     <td>${esc(h.host || '-')}</td>
     <td class="nowrap">${svcChip(h.service)}${h.port ? `<span class="muted"> :${esc(h.port)}</span>` : ''}</td>
@@ -502,7 +505,7 @@ function originCell(ev) {
   const ip = String(ev.source_ip || '');
   if (ip.startsWith('local:')) return '<span class="badge neutral">Local</span>';
   const place = [ev.geo_city, ev.geo_country].filter(Boolean).join(', ');
-  return `<span class="ip-cell">${flag(ev.geo_iso)} <span class="mono">${esc(ip || '-')}</span></span>`
+  return `<span class="ip-cell">${flag(ev.geo_iso)} <span class="mono">${ipText(ip || '-')}</span></span>`
     + (place ? `<div class="muted small">${esc(place)}</div>` : '')
     + (ev.kind === 'service_outbound' || ev.kind === 'malicious_connection' ? `<div class="muted small">destino, puerto ${esc(d.remote_port)}</div>` : '');
 }
@@ -799,7 +802,7 @@ async function loadBlocked() {
     <table class="data blocked-table">
       <thead><tr><th>IP</th><th>Pais</th><th>Host</th><th>Desde</th><th>Vence</th><th>Motivo</th><th></th></tr></thead>
       <tbody>${rows.map(b => `<tr>
-        <td class="mono">${esc(b.ip)}</td>
+        <td class="mono">${ipText(b.ip)}</td>
         <td>${flag(b.iso)} ${esc(b.country || '-')}</td>
         <td>${esc(b.host_name || '-')}</td>
         <td>${formatDate(b.blocked_at)}</td>
@@ -839,7 +842,7 @@ async function loadAllowlist() {
   let line;
   if (!pub.enabled) line = 'La IP publica del panel no se agrega sola (Configuracion > Bloqueo de IPs).';
   else if (pub.error) line = `No se pudo saber la IP publica del panel: ${esc(pub.error)}. Se reintenta en 10 minutos.`;
-  else if (pub.ip) line = `IP publica del panel: <span class="mono">${esc(pub.ip)}</span>, revisada ${formatDate(pub.checked_at)}; se revisa cada ${esc(pub.refresh_hours)} h.`;
+  else if (pub.ip) line = `IP publica del panel: <span class="mono">${ipText(pub.ip)}</span>, revisada ${formatDate(pub.checked_at)}; se revisa cada ${esc(pub.refresh_hours)} h.`;
   else line = `La IP publica del panel se revisa al arrancar y cada ${esc(pub.refresh_hours)} h.`;
   document.getElementById('allow-public').innerHTML = line + refresh;
   const btn = document.getElementById('al-refresh');
@@ -860,7 +863,7 @@ async function loadAllowlist() {
       <tbody>${rows.map(r => {
         const auto = r.source === 'panel_publico';
         return `<tr>
-        <td class="mono">${esc(r.network)}</td>
+        <td class="mono">${ipText(r.network)}</td>
         <td>${esc(r.note || '-')}</td>
         <td>${auto ? '<span class="badge ok">IP publica del panel</span>' : `Manual${r.created_by ? ` · ${esc(r.created_by)}` : ''}`}</td>
         <td>${formatDate(r.created_at)}${auto && r.updated_at ? `<div class="muted small">revisada ${formatDate(r.updated_at)}</div>` : ''}</td>
