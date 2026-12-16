@@ -117,12 +117,15 @@ async def ingest_system_report(
     """Lo que el agente descubre del sistema al arrancar (y despues una vez
     al dia): sistema operativo, hardware, servicios, puertos, y que logs/
     cuentas de servicio detecto para vigilar. Actualiza el perfil del host
-    y dispara el informe de IA."""
+    y dispara el informe de IA, que se genera aparte."""
     if payload.os_name:
         host.os = payload.os_name
     if payload.os_version_id:
         host.debian_release = payload.os_version_id
     await db.commit()
 
-    await system_report.save_and_summarize(db, host, payload)
+    await system_report.save_report(db, host, payload)
+    # Sin esperar a la IA: el agente da el envio por fallido a los 30 s y lo
+    # reenvia (ver system_report.summarize_later).
+    system_report.summarize_later(host.id)
     return {"status": "ok"}

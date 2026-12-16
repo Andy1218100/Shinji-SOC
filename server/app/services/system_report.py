@@ -95,30 +95,101 @@ async def _rules(db: AsyncSession) -> str:
     return audit.rules_text(await audit.active_rules(db, "host_report"), None)
 
 
-async def save_and_summarize(db: AsyncSession, host: Host, payload: SystemReportIn) -> SystemReport:
+async def save_report(db: AsyncSession, host: Host, payload: SystemReportIn) -> SystemReport:
+    """Guarda lo que mando el agente. El informe de IA va aparte
+    (summarize_later): el agente no espera a la IA."""
     report = (
         await db.execute(select(SystemReport).where(SystemReport.host_id == host.id))
     ).scalar_one_or_none()
     if report is None:
         report = SystemReport(host_id=host.id)
         db.add(report)
-
     report.raw = payload.model_dump()
     await db.commit()
     await db.refresh(report)
+    return report
+
+
+# Un informe de IA por host a la vez, fuera del pedido del agente. Antes el
+# ingreso esperaba a la IA: el agente espera 30 s (agent/main.py) y la IA en
+# CPU puede tardar mas, asi que daba el envio por fallido y lo reenviaba al
+# minuto; cada reenvio sumaba otro informe a la cola de Ollama, ninguno
+# terminaba en 120 s y el ciclo no se cortaba (visto en un host real: Ollama
+# al 600 % y 19 ReadTimeout en 30 min).
+_running: dict[str, asyncio.Task] = {}
+_again: set[str] = set()
+
+
+def summarize_later(host_id) -> asyncio.Task:
+    """Genera el informe de IA del host en segundo plano. Si ya hay uno en
+    curso, no lanza otro: al terminar se repite una sola vez con el ultimo
+    informe guardado, por muchos envios que hayan llegado mientras."""
+    key = str(host_id)
+    task = _running.get(key)
+    if task is not None:
+        _again.add(key)
+        return task
+    task = asyncio.create_task(_summarize_until_current(host_id))
+    _running[key] = task
+    return task
+
+
+def summarizing(host_id) -> bool:
+    return str(host_id) in _running
+
+
+async def _summarize_until_current(host_id) -> None:
+    key = str(host_id)
+    try:
+        while True:
+            _again.discard(key)
+            await _summarize_once(host_id)
+            if key not in _again:
+                return
+    finally:
+        _again.discard(key)
+        _running.pop(key, None)
+
+
+async def _summarize_once(host_id) -> bool:
+    """Arma el prompt, pide el informe sin tener una conexion a la base
+    abierta mientras la IA trabaja, y lo guarda si el host sigue existiendo."""
+    async with SessionLocal() as db:
+        row = (
+            await db.execute(
+                select(SystemReport, Host).join(Host, Host.id == SystemReport.host_id)
+                .where(SystemReport.host_id == host_id)
+            )
+        ).first()
+        if row is None:
+            return False
+        report, host = row
+        name = host.name
+        prompt = _build_prompt(host, SystemReportIn.model_validate(report.raw)) + await _rules(db)
 
     try:
-        report.ai_summary = await ai.ask(_build_prompt(host, payload) + await _rules(db))
-        report.ai_source, report.audited_at, report.audit_note = "ia_local", None, None
+        summary = await ai.ask(prompt)
     except Exception:
-        # No dejar el resumen de un escaneo anterior mostrado como si fuera
+        # No dejar el resumen de un informe anterior mostrado como si fuera
         # vigente -- mejor mostrar "no se pudo generar" (ver host.html) que
-        # un texto desactualizado y potencialmente ya incorrecto.
-        logger.exception("No se pudo generar el informe de IA para %s", host.name)
-        report.ai_summary = None
-    await db.commit()
+        # un texto desactualizado y potencialmente ya incorrecto. Lo vuelve
+        # a intentar retry_missing_summaries.
+        logger.exception("No se pudo generar el informe de IA para %s", name)
+        summary = None
 
-    return report
+    async with SessionLocal() as db:
+        report = (
+            await db.execute(select(SystemReport).where(SystemReport.host_id == host_id))
+        ).scalar_one_or_none()
+        if report is None:
+            return False  # el host se borro mientras la IA trabajaba
+        report.ai_summary = summary
+        if summary is not None:
+            report.ai_source, report.audited_at, report.audit_note = "ia_local", None, None
+        await db.commit()
+    if summary is not None:
+        logger.info("Informe de IA generado para %s", name)
+    return summary is not None
 
 
 # El agente reenvia el informe una vez al dia: si la IA fallo (timeout,
@@ -129,22 +200,13 @@ FIRST_RETRY_DELAY_SECONDS = 120
 
 async def retry_missing_summaries() -> None:
     async with SessionLocal() as db:
-        rows = (
-            await db.execute(
-                select(SystemReport, Host)
-                .join(Host, Host.id == SystemReport.host_id)
-                .where(SystemReport.ai_summary.is_(None))
-            )
-        ).all()
-        for report, host in rows:
-            try:
-                payload = SystemReportIn.model_validate(report.raw)
-                report.ai_summary = await ai.ask(_build_prompt(host, payload) + await _rules(db))
-                report.ai_source, report.audited_at, report.audit_note = "ia_local", None, None
-                await db.commit()
-                logger.info("Informe de IA regenerado para %s", host.name)
-            except Exception:
-                logger.exception("Sigue sin poder generarse el informe de IA para %s", host.name)
+        host_ids = (
+            await db.execute(select(SystemReport.host_id).where(SystemReport.ai_summary.is_(None)))
+        ).scalars().all()
+    for host_id in host_ids:
+        if summarizing(host_id):
+            continue  # ya lo esta generando un envio del agente
+        await summarize_later(host_id)
 
 
 async def run_forever() -> None:
