@@ -27,17 +27,18 @@ Shinji SOC watches Linux servers (Debian, Ubuntu, Proxmox VE) from a web panel t
 
 ## Requirements
 
-- **Server:** Linux with Docker, Compose v2 and git, 6 GB of free memory for Docker and 20 GB of disk. No GPU needed.
+- **Server:** Linux with Docker Engine (not Podman), Compose v2 and git, 6 GB of free memory for Docker and 20 GB of disk. No GPU needed.
 - **To publish it (optional):** a free Cloudflare account with a domain.
 - **Monitored servers:** Debian, Ubuntu or derivatives with `systemd`, and root access.
 
 ## Quick start
 
-As root (or with `sudo`), the panel goes in `/opt/shinji-soc`:
+As root (or with `sudo`), the panel goes in `/opt/shinji-soc`. If the server does not have Docker Engine yet, or has Podman, first follow [Preparar el servidor del panel](docs/INSTALACION.md#preparar-el-servidor-del-panel) (commands for Ubuntu and Debian, in Spanish).
 
 ```bash
 git clone https://github.com/Andy1218100/Shinji-SOC.git /opt/shinji-soc
 cd /opt/shinji-soc
+bash scripts/check_requirements.sh   # checks Docker, Compose v2, ports, memory and disk
 cp .env.example .env    # change POSTGRES_PASSWORD and SESSION_SECRET_KEY
 docker compose up -d --build
 docker compose exec ollama ollama pull qwen2.5:3b

@@ -34,7 +34,7 @@ Cómo funciona cada parte, qué límites tiene y cómo usar la API. Para instala
 |---|---|
 | `server/` | Panel y API (FastAPI, Python 3.12). Recibe métricas, logs, inventario e informes; evalúa reglas de alerta y el motor de detección; cruza el inventario contra OSV.dev; guarda todo en PostgreSQL/TimescaleDB. |
 | `agent/` | Agente Python para cada servidor vigilado: un proceso con varias tareas (métricas, logs, inicios de sesión, procesos, inventario, comandos). `install.sh` lo trae embebido. |
-| `scripts/` | Respaldos, restauración, descarga de GeoIP, actualización (`update.sh`, `install_auto_update.sh`) y tests. |
+| `scripts/` | Comprobación de requisitos (`check_requirements.sh`), respaldos, restauración, descarga de GeoIP, actualización (`update.sh`, `install_auto_update.sh`), traslado a `/opt` (`move_to_opt.sh`) y tests. |
 | `tools/mcp_audit/` | Servidor MCP para auditar la IA local con Claude Code. |
 
 Servicios de `docker-compose.yml`: `db` (TimescaleDB), `ollama` (IA local), `server`, `backup` y, opcional, `cloudflared` (Cloudflare Tunnel, se activa con `COMPOSE_PROFILES=cloudflare`). Postgres (5432) y Ollama (11434) solo escuchan en `127.0.0.1`.

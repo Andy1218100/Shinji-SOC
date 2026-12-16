@@ -51,6 +51,93 @@ Cloudflare es opcional: el panel también funciona solo en tu red, por `http://I
 
 **Con Proxmox VE**, instala Shinji SOC dentro de una VM: la documentación de Proxmox indica que correr contenedores dentro de una VM "remains a recommended practice" ([Proxmox VE: Linux Container](https://pve.proxmox.com/wiki/Linux_Container)).
 
+### Preparar el servidor del panel
+
+Para Ubuntu 22.04, 24.04, 26.04 y 26.10, y Debian 12 y 13: los sistemas que soporta Docker Engine ([Ubuntu](https://docs.docker.com/engine/install/ubuntu/), [Debian](https://docs.docker.com/engine/install/debian/)). Los comandos siguen esas dos guías oficiales y se corren **como root**, en orden.
+
+El panel necesita **Docker Engine** de Docker con el plugin **Docker Compose v2**. No sirven Podman, aunque traiga el comando `docker`, ni el `docker-compose` (v1) de la distribución.
+
+> **Por qué importa:** en un Ubuntu 24.04 con Podman instalado pasó lo siguiente:
+> - El comando `docker` lo atendía Podman ("Emulate Docker CLI using podman").
+> - `docker compose` usaba el Docker Compose v1, que en Python 3.12 no arranca (`No module named 'distutils'`).
+> - Con Docker Engine ya instalado, el socket `/run/docker.sock` seguía siendo de Podman (`docker info` mostraba la versión 4.9.3 de Podman).
+> - Los contenedores no resolvían nombres de internet, así que la descarga del modelo fallaba.
+>
+> Los pasos 2 y 3 evitan todo eso.
+
+**1. Paquetes básicos**
+
+```bash
+apt update && apt install -y git ca-certificates curl
+```
+
+**2. Quita los paquetes que chocan con Docker Engine.** Es la lista de las guías de Docker. Si no hay ninguno instalado, `apt` lo dice y no pasa nada:
+
+```bash
+apt remove $(dpkg --get-selections docker.io docker-compose docker-compose-v2 docker-doc docker-buildx podman-docker containerd runc | cut -f1)
+```
+
+`podman-docker` es el paquete que convierte `docker` en Podman: instala un `/usr/bin/docker` que llama a Podman y un enlace `/run/docker.sock` → `/run/podman/podman.sock`.
+
+**3. Si el equipo tiene Podman.** Si no lo usas para nada más, quítalo:
+
+```bash
+apt remove podman
+```
+
+Si lo usas para otra cosa, deja Podman pero apaga su servicio:
+
+```bash
+systemctl disable --now podman.socket podman.service
+```
+
+En ambos casos, borra el enlace que Podman deja en el lugar del socket de Docker y los contenedores de un intento anterior del panel. Los comandos no hacen nada si no hay enlace o contenedores:
+
+```bash
+[ -L /run/docker.sock ] && rm -f /run/docker.sock; command -v podman >/dev/null && podman ps -a
+```
+
+```bash
+podman rm -af
+```
+
+El segundo solo si los contenedores que mostró `podman ps -a` son del panel (`shinji-soc-...`).
+
+**4. Agrega el repositorio de Docker.** Los mismos comandos sirven en Ubuntu y en Debian: `$ID` dice cuál es.
+
+```bash
+install -m 0755 -d /etc/apt/keyrings && . /etc/os-release && curl -fsSL "https://download.docker.com/linux/$ID/gpg" -o /etc/apt/keyrings/docker.asc && chmod a+r /etc/apt/keyrings/docker.asc
+```
+
+```bash
+. /etc/os-release && tee /etc/apt/sources.list.d/docker.sources <<EOF
+Types: deb
+URIs: https://download.docker.com/linux/$ID
+Suites: ${UBUNTU_CODENAME:-$VERSION_CODENAME}
+Components: stable
+Architectures: $(dpkg --print-architecture)
+Signed-By: /etc/apt/keyrings/docker.asc
+EOF
+```
+
+**5. Instala Docker Engine y Docker Compose v2**
+
+```bash
+apt update && apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+```
+
+```bash
+systemctl enable --now docker
+```
+
+**6. Comprueba.** Esto tiene que mostrar la versión de Docker Engine (29.x o similar; un 4.x o 5.x es Podman) y `v2` o superior para Compose:
+
+```bash
+docker info --format '{{.ServerVersion}}' && docker compose version
+```
+
+Después de clonar el repositorio (paso 1 de la [sección 3](#3-instalar-el-servidor)), `scripts/check_requirements.sh` revisa todo esto y más: Podman, puertos ocupados, memoria, disco y DNS.
+
 ### Para publicar con Cloudflare Tunnel
 
 - Una cuenta de Cloudflare (gratuita).
@@ -80,7 +167,21 @@ cd /opt/shinji-soc
 
 > **¿Ya tienes el panel instalado en otra carpeta?** Muévelo con `scripts/move_to_opt.sh` (ver [Mover el panel a /opt/shinji-soc](#mover-el-panel-a-optshinji-soc)); no lo clones de nuevo.
 
-**2. Crea el archivo de configuración**
+**2. Comprueba los requisitos.** Solo revisa, no cambia nada:
+
+```bash
+bash scripts/check_requirements.sh
+```
+
+Tiene que terminar con "Listo: no falta nada obligatorio". Cada `[FALTA]` trae debajo el comando que la resuelve (los pasos completos están en [Preparar el servidor del panel](#preparar-el-servidor-del-panel)); los `[AVISO]` no impiden instalar. Revisa:
+
+- que `docker` sea Docker Engine y no Podman;
+- que `docker compose` sea la v2;
+- que los puertos 5432, 11434 y 8000 estén libres;
+- la memoria, el disco y los núcleos;
+- que se resuelvan GitHub, Docker Hub y el registro de modelos de Ollama.
+
+**3. Crea el archivo de configuración**
 
 ```bash
 cp .env.example .env
@@ -103,7 +204,7 @@ Todo lo demás se puede dejar como está y ajustar después desde el panel, en *
 
 > **Importante:** el `.env` contiene contraseñas y claves. No lo subas a ningún repositorio (ya está en `.gitignore`).
 
-**3. Levanta los contenedores**
+**4. Levanta los contenedores**
 
 ```bash
 docker compose up -d --build
@@ -111,7 +212,7 @@ docker compose up -d --build
 
 La primera vez tarda varios minutos: descarga unos 11 GB de imágenes.
 
-**4. Descarga el modelo de IA**
+**5. Descarga el modelo de IA**
 
 ```bash
 docker compose exec ollama ollama pull qwen2.5:3b
@@ -121,7 +222,7 @@ Son 1,9 GB. Sin el modelo, el panel funciona igual, pero los eventos y las vulne
 
 > **Por qué este modelo:** en una PC sin GPU, `llama3.1:8b` tardó unos 9 minutos en una sola respuesta, y `qwen2.5:3b` responde en segundos. Si tu servidor tiene GPU, puedes elegir un modelo más grande en Configuración > Inteligencia artificial.
 
-**5. Comprueba que todo esté corriendo**
+**6. Comprueba que todo esté corriendo**
 
 ```bash
 docker compose ps
@@ -340,6 +441,42 @@ La carpeta `/opt/shinji-soc` queda con el `.env` y los respaldos (`backups/`). C
 En Cloudflare, borra el túnel desde **Networking > Tunnels**.
 
 ## 12. Solución de problemas
+
+Ante un problema al instalar o levantar los contenedores, corre primero `bash scripts/check_requirements.sh`: revisa lo de esta primera parte y dice cómo resolverlo.
+
+### Docker, Podman y puertos
+
+**`docker compose` dice "Emulate Docker CLI using podman" o falla con `No module named 'distutils'`.** El comando `docker` es Podman (paquete `podman-docker`), y `docker compose` usa el Docker Compose v1, escrito en Python, que no arranca en Python 3.12. Instala Docker Engine con los pasos de [Preparar el servidor del panel](#preparar-el-servidor-del-panel).
+
+**`docker info --format '{{.ServerVersion}}'` muestra 4.x o 5.x, o `docker ps` y `podman ps` muestran los mismos contenedores.** Docker Engine está instalado, pero `/run/docker.sock` todavía lo atiende Podman: es el enlace que deja `podman-docker`. Borra los contenedores de Podman, apaga su servicio y devuélvele el socket a Docker:
+
+```bash
+podman rm -af; systemctl disable --now podman.socket podman.service; [ -L /run/docker.sock ] && rm -f /run/docker.sock; systemctl restart docker.socket docker
+```
+
+Comprueba con `docker info --format '{{.ServerVersion}}'` (tiene que dar la versión de Docker Engine) y levanta de nuevo con `docker compose up -d --build`. Docker no ve los volúmenes de Podman: la base empieza vacía y la cuenta super admin se crea otra vez ([sección 4](#4-primer-ingreso-la-cuenta-super-admin)).
+
+**La descarga del modelo falla con `lookup registry.ollama.ai on 10.89.0.1:53 ... connection refused`.** Los contenedores corren en Podman: `10.89.0.0/16` es el rango donde Podman crea sus redes ([containers.conf](https://github.com/containers/common/blob/main/docs/containers.conf.5.md), `default_subnet_pools`). En Docker, los contenedores de Compose usan el DNS interno `127.0.0.11` ([Docker: DNS services](https://docs.docker.com/engine/network/)). Es el mismo caso del punto anterior.
+
+**`failed to bind host port 127.0.0.1:5432/tcp: address already in use`** (o 11434, o 8000). Otro programa usa ese puerto. Mira cuál:
+
+```bash
+ss -ltnp | grep -E ':(5432|11434|8000)\b'
+```
+
+- `conmon`, `podman` o `rootlessport`: contenedores de Podman de un intento anterior; quítalos con `podman rm -af`.
+- `postgres`: un PostgreSQL instalado en el equipo. Si no lo usas, `systemctl disable --now postgresql`. Si lo usas, cambia el puerto del panel en un `docker-compose.override.yml`; no se versiona y la actualización automática no lo toca. El panel llega a la base por la red interna de Docker, así que el puerto del equipo solo sirve para entrar a mano. `!override` reemplaza la lista de puertos en vez de sumarle uno:
+
+  ```yaml
+  services:
+    db:
+      ports: !override
+        - "127.0.0.1:5433:5432"
+  ```
+
+- Otro programa en el 8000: cambia el puerto del panel de la misma forma, en `server`, con `- "${SERVER_BIND:-0.0.0.0}:8080:8000"`, y usa ese puerto en las direcciones `http://IP:8080`. `cloudflared` no cambia: llega al panel por la red interna (`http://server:8000`).
+
+### Cloudflare y el panel
 
 **El dominio muestra un error 502 de Cloudflare.** El túnel funciona, pero no llega al panel. Revisa que el **Service URL** de la ruta sea `http://server:8000` y que el panel esté corriendo (`docker compose ps`).
 
