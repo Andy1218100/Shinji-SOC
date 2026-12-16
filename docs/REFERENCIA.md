@@ -307,7 +307,7 @@ Al guardar una corrección, los alias vuelven a ser el nombre y la IP reales.
 
 **Activar:** el paso a paso para Claude Code y Claude Desktop (token, registro, certificado de la CA, uso y problemas frecuentes) está en la [guía del servidor MCP](MCP.md).
 
-Variables que lee `server.py`: `SHINJI_SOC_URL` (por defecto `http://localhost:8000`), `SHINJI_SOC_AUDIT_TOKEN` (si no está, la toma de `AUDIT_API_TOKEN` en el `.env` de la carpeta del proyecto) y `SHINJI_SOC_CA_FILE` (opcional, certificado raíz de una CA propia; con Cloudflare Tunnel no hace falta).
+Variables que lee `server.py`: `SHINJI_SOC_URL` (por defecto `http://localhost:8000`), `SHINJI_SOC_AUDIT_TOKEN` (si no está, la toma de `AUDIT_API_TOKEN` en el `.env` de la carpeta del panel, `/opt/shinji-soc`) y `SHINJI_SOC_CA_FILE` (opcional, certificado raíz de una CA propia; con Cloudflare Tunnel no hace falta).
 
 ## Configuración desde el panel
 
@@ -409,6 +409,8 @@ Las imágenes tienen versión fija: `ollama/ollama:0.40.16`, `timescale/timescal
    ```
 
    (con el usuario y la base de tu `.env`).
+
+**Dependencias de Python:** también tienen versión fija, en `server/requirements.txt` y `agent/requirements.txt`. Para ver si alguna tiene vulnerabilidades conocidas, consulta cada `paquete==versión` en [OSV.dev](https://osv.dev) (ecosistema PyPI), incluidas las que se instalan como dependencia de otra: `docker compose exec server pip freeze` las lista. Después de cambiar una versión, corre los tests ([Tests](#tests)).
 
 No hay sistema de migraciones de esquema: al arrancar se crean las tablas nuevas y se agregan las columnas nuevas conocidas. Antes de actualizar, haz un respaldo.
 

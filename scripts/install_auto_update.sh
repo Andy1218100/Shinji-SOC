@@ -29,6 +29,10 @@ if [ "${1:-}" = "--remove" ]; then
 fi
 
 [ -d "$REPO/.git" ] || { echo "$REPO no es un clon de git: instala con git clone (docs/INSTALACION.md)." >&2; exit 1; }
+if [ "$REPO" != /opt/shinji-soc ]; then
+  echo "Aviso: el panel esta en $REPO; la carpeta estandar es /opt/shinji-soc." >&2
+  echo "  Para moverlo: sudo bash $REPO/scripts/move_to_opt.sh (docs/INSTALACION.md, seccion 13)." >&2
+fi
 
 cat > "$SERVICE_FILE" <<EOF
 [Unit]

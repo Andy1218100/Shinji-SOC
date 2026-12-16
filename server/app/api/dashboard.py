@@ -94,9 +94,8 @@ async def index(request: Request, db: AsyncSession = Depends(get_db), user: User
     ]
 
     return templates.TemplateResponse(
-        "index.html",
+        request, "index.html",
         {
-            "request": request,
             "hosts": hosts,
             "latest": latest_by_host,
             "status_by_host": status_by_host,
@@ -118,16 +117,15 @@ async def host_detail(
 ):
     host = (await db.execute(select(Host).where(Host.id == host_id))).scalar_one_or_none()
     return templates.TemplateResponse(
-        "host.html", {"request": request, "host": host, "active_nav": "monitoreo", "user": user}
+        request, "host.html", {"host": host, "active_nav": "monitoreo", "user": user}
     )
 
 
 @router.get("/security")
 async def security_page(request: Request, user: User = Depends(get_current_user)):
     return templates.TemplateResponse(
-        "security.html",
+        request, "security.html",
         {
-            "request": request,
             "active_nav": "seguridad",
             "user": user,
             "geoip_configured": geoip.is_configured(),
@@ -138,24 +136,24 @@ async def security_page(request: Request, user: User = Depends(get_current_user)
 @router.get("/vulnerabilities")
 async def vulnerabilities_page(request: Request, user: User = Depends(get_current_user)):
     return templates.TemplateResponse(
-        "vulnerabilities.html", {"request": request, "active_nav": "vulnerabilidades", "user": user}
+        request, "vulnerabilities.html", {"active_nav": "vulnerabilidades", "user": user}
     )
 
 
 @router.get("/settings")
 async def settings_page(request: Request, user: User = Depends(require_superadmin)):
-    return templates.TemplateResponse("settings.html", {"request": request, "active_nav": "configuracion", "user": user})
+    return templates.TemplateResponse(request, "settings.html", {"active_nav": "configuracion", "user": user})
 
 
 @router.get("/account")
 async def account_page(request: Request, user: User = Depends(get_current_user)):
-    return templates.TemplateResponse("account.html", {"request": request, "active_nav": "cuenta", "user": user})
+    return templates.TemplateResponse(request, "account.html", {"active_nav": "cuenta", "user": user})
 
 
 @router.get("/users")
 async def users_page(request: Request, user: User = Depends(require_admin)):
     return templates.TemplateResponse(
-        "users.html", {"request": request, "active_nav": "usuarios", "user": user}
+        request, "users.html", {"active_nav": "usuarios", "user": user}
     )
 
 
@@ -163,7 +161,7 @@ async def users_page(request: Request, user: User = Depends(require_admin)):
 async def login_page(request: Request, db: AsyncSession = Depends(get_db)):
     if not await first_run.users_exist(db):
         return RedirectResponse("/setup", status_code=303)
-    return templates.TemplateResponse("login.html", {"request": request})
+    return templates.TemplateResponse(request, "login.html", {})
 
 
 @router.get("/setup")
@@ -171,4 +169,4 @@ async def setup_page(request: Request, db: AsyncSession = Depends(get_db)):
     """Primera instalacion. Con usuarios ya creados no se muestra nunca mas."""
     if await first_run.users_exist(db):
         return RedirectResponse("/login", status_code=303)
-    return templates.TemplateResponse("setup.html", {"request": request})
+    return templates.TemplateResponse(request, "setup.html", {})

@@ -66,15 +66,19 @@ Detalle en la [guía del agente](AGENTE.md#requisitos).
 
 ## 3. Instalar el servidor
 
+El panel se instala en `/opt/shinji-soc`. Los comandos de esta guía se corren **como root** (o con `sudo`) **dentro de esa carpeta**: la carpeta es de root, y el `.env` y los respaldos tienen contraseñas y claves.
+
 **1. Descarga el código.** Hazlo con `git clone` (no descargando un zip): la actualización automática usa git.
 
 ```bash
-git clone https://github.com/Andy1218100/Shinji-SOC.git
+sudo git clone https://github.com/Andy1218100/Shinji-SOC.git /opt/shinji-soc
 ```
 
 ```bash
-cd Shinji-SOC
+cd /opt/shinji-soc
 ```
+
+> **¿Ya tienes el panel instalado en otra carpeta?** Muévelo con `scripts/move_to_opt.sh` (ver [Mover el panel a /opt/shinji-soc](#mover-el-panel-a-optshinji-soc)); no lo clones de nuevo.
 
 **2. Crea el archivo de configuración**
 
@@ -298,7 +302,7 @@ El contenedor `backup` respalda la base cada 24 horas en la carpeta `backups/` y
 Para restaurar uno (pide confirmación y guarda antes una copia del estado actual):
 
 ```bash
-bash scripts/restore_backup.sh backups/shinjisoc-AAAAMMDD-HHMMSS.dump
+sudo bash scripts/restore_backup.sh backups/shinjisoc-AAAAMMDD-HHMMSS.dump
 ```
 
 ## 11. Quitar un servidor o desinstalar todo
@@ -330,6 +334,8 @@ Eso detiene y quita los contenedores, pero conserva los datos. Para borrar tambi
 ```bash
 docker compose down -v
 ```
+
+La carpeta `/opt/shinji-soc` queda con el `.env` y los respaldos (`backups/`). Copia antes los respaldos que quieras guardar; después se borra con `sudo rm -rf /opt/shinji-soc`.
 
 En Cloudflare, borra el túnel desde **Networking > Tunnels**.
 
@@ -408,6 +414,46 @@ docker compose logs -f server
 ```
 
 ## 13. Actualizar desde versiones anteriores
+
+### Mover el panel a /opt/shinji-soc
+
+Desde diciembre de 2026 el panel se instala en `/opt/shinji-soc`. Una instalación en otra carpeta (por ejemplo `~/Shinji-SOC`, la del `git clone` de antes) sigue funcionando y se sigue actualizando sola; para pasarla a `/opt`:
+
+1. Entra a la carpeta actual del panel (la tuya; abajo, el ejemplo `~/Shinji-SOC`) y actualiza primero, para tener el script:
+
+   ```bash
+   cd ~/Shinji-SOC
+   ```
+
+   ```bash
+   sudo bash scripts/update.sh
+   ```
+
+2. Mira qué va a hacer (no cambia nada):
+
+   ```bash
+   sudo bash scripts/move_to_opt.sh --check
+   ```
+
+   Muestra el nombre del proyecto de Compose y sus volúmenes: son los de tu base de datos actual y no se tocan.
+
+3. Muévelo:
+
+   ```bash
+   sudo bash scripts/move_to_opt.sh
+   ```
+
+   Detiene los contenedores, mueve la carpeta completa (código, `.env`, respaldos y base GeoIP), los levanta desde `/opt/shinji-soc`, comprueba que el panel responda y, si tenías la actualización automática, la vuelve a instalar con la ruta nueva. El panel queda sin servicio durante ese rato: en las pruebas, menos de 30 segundos.
+
+4. Desde ahora, los comandos van en la carpeta nueva:
+
+   ```bash
+   cd /opt/shinji-soc
+   ```
+
+Los agentes no cambian: llegan al panel por su dirección, no por la carpeta.
+
+**Por qué no se pierde la base:** Docker Compose nombra los volúmenes (la base de datos, el modelo de IA) con el nombre del proyecto, que sale del nombre de la carpeta: `Shinji-SOC` y `/opt/shinji-soc` dan los dos `shinji-soc`. Si tu carpeta tenía otro nombre, el script agrega al `.env` la línea `COMPOSE_PROJECT_NAME=` con el nombre de siempre antes de levantar nada, porque esa variable gana sobre el nombre de la carpeta ([Docker: nombre del proyecto](https://docs.docker.com/compose/how-tos/project-name/)). No renombres ni muevas la carpeta a mano sin hacer lo mismo.
 
 **Si tu instalación usaba Caddy** (HTTPS integrado, ya quitado del proyecto): al actualizar, `docker compose up -d --remove-orphans` (o el script de actualización) quita su contenedor. Publica el panel con Cloudflare Tunnel (sección 5) y reinstala los agentes con la dirección nueva, sin el certificado de la CA ([guía del agente](AGENTE.md#reinstalar-actualizar-o-cambiar-la-dirección-del-panel)). Los volúmenes de Caddy quedan en Docker; para borrarlos, busca sus nombres con `docker volume ls | grep caddy` y bórralos con `docker volume rm`.
 

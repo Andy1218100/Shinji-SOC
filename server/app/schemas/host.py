@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.common import UUIDStr
 
@@ -22,8 +22,7 @@ class HostOut(BaseModel):
     geo_lat: float | None = None
     geo_lon: float | None = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class HostCreated(HostOut):

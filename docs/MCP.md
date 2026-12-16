@@ -80,15 +80,15 @@ Si prefieres hacerlo a mano, sigue los pasos de abajo.
 
 En el panel: **Configuración > Inteligencia artificial > Auditoría con Claude Code > Generar nuevo**. Pide tu código MFA.
 
-El panel nunca muestra el token completo, solo cómo termina: se guarda en el `.env` del servidor. Para leerlo, en el servidor de Shinji SOC, dentro de la carpeta del proyecto:
+El panel nunca muestra el token completo, solo cómo termina: se guarda en el `.env` del servidor. Para leerlo, en el servidor de Shinji SOC:
 
 ```bash
-grep AUDIT_API_TOKEN .env
+sudo grep AUDIT_API_TOKEN /opt/shinji-soc/.env
 ```
 
 > **Trátalo como una contraseña.** Con él se pueden leer los datos minimizados y cambiar los textos de la IA. No lo subas a ningún repositorio.
 
-**Si Claude corre en el mismo equipo que el panel**, dentro de la carpeta del proyecto, puedes saltarte este paso de copiar: el servidor MCP lee el token directamente del `.env` de esa carpeta.
+**Si Claude corre en el mismo equipo que el panel**, dentro de la carpeta del panel (`/opt/shinji-soc`), puedes saltarte este paso de copiar: el servidor MCP lee el token directamente del `.env` de esa carpeta.
 
 ## 2. Consigue el servidor MCP
 
@@ -182,7 +182,7 @@ Es el caso normal: el servidor MCP corre en tu equipo y se conecta al panel por 
   ssh -N -L 8000:127.0.0.1:8000 usuario@servidor
   ```
 
-- **Claude Code en el propio servidor** (por SSH, dentro de la carpeta del proyecto): el servidor MCP lee el token del `.env` y se conecta a `http://localhost:8000` sin configurar nada más.
+- **Claude Code en el propio servidor** (por SSH, dentro de `/opt/shinji-soc`): el servidor MCP lee el token del `.env` y se conecta a `http://localhost:8000` sin configurar nada más.
 
 Lo que no funciona es registrarlo como servidor MCP remoto, por URL: `server.py` solo funciona como programa local que Claude abre (stdio). Siempre hace falta una copia de `server.py` en el equipo donde corre Claude.
 

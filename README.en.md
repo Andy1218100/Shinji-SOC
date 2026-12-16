@@ -33,9 +33,11 @@ Shinji SOC watches Linux servers (Debian, Ubuntu, Proxmox VE) from a web panel t
 
 ## Quick start
 
+As root (or with `sudo`), the panel goes in `/opt/shinji-soc`:
+
 ```bash
-git clone https://github.com/Andy1218100/Shinji-SOC.git
-cd Shinji-SOC
+git clone https://github.com/Andy1218100/Shinji-SOC.git /opt/shinji-soc
+cd /opt/shinji-soc
 cp .env.example .env    # change POSTGRES_PASSWORD and SESSION_SECRET_KEY
 docker compose up -d --build
 docker compose exec ollama ollama pull qwen2.5:3b
@@ -77,7 +79,7 @@ Admins can also switch the mode from the host page in the panel (asks for the MF
 
 Step by step, tests and false positives: [README.md](README.md#waf-paso-a-paso) and the [WAF guide](docs/WAF.md) (Spanish).
 
-To publish it on your domain over HTTPS, create a tunnel in Cloudflare and put its token in `.env` (`COMPOSE_PROFILES=cloudflare` and `CLOUDFLARE_TUNNEL_TOKEN`). To update automatically every hour from GitHub: `sudo bash scripts/install_auto_update.sh`. The full step-by-step guide (agents, backups, troubleshooting) is in the [installation manual](docs/INSTALACION.md), in Spanish.
+To publish it on your domain over HTTPS, create a tunnel in Cloudflare and put its token in `.env` (`COMPOSE_PROFILES=cloudflare` and `CLOUDFLARE_TUNNEL_TOKEN`). To update automatically every hour from GitHub: `sudo bash scripts/install_auto_update.sh`. If you already installed it in another folder, `sudo bash scripts/move_to_opt.sh` moves it to `/opt/shinji-soc` without losing the database. The full step-by-step guide (agents, backups, troubleshooting) is in the [installation manual](docs/INSTALACION.md), in Spanish.
 
 ## Limitations
 

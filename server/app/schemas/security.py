@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.common import UUIDStr
 
@@ -38,8 +38,7 @@ class SecurityEventOut(BaseModel):
     block_suggested: str | None = None
     allowlisted: bool = False  # la IP esta en la lista blanca: no se puede bloquear
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class AllowProcessRequest(BaseModel):
@@ -61,8 +60,7 @@ class KnownProcessOut(BaseModel):
     created_by: str | None
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class CommandOut(BaseModel):
@@ -72,8 +70,7 @@ class CommandOut(BaseModel):
     payload: dict
     status: str
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class AllowedIPOut(BaseModel):
@@ -85,8 +82,7 @@ class AllowedIPOut(BaseModel):
     created_at: datetime
     updated_at: datetime | None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class AllowedIPCreate(BaseModel):
@@ -118,5 +114,4 @@ class BlockedIPOut(BaseModel):
     country: str | None = None
     iso: str | None = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)

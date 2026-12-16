@@ -31,9 +31,11 @@ Shinji SOC vigila servidores Linux (Debian, Ubuntu, Proxmox VE) desde un panel w
 
 ## Inicio rápido
 
+Como root (o con `sudo`), el panel queda en `/opt/shinji-soc`:
+
 ```bash
-git clone https://github.com/Andy1218100/Shinji-SOC.git
-cd Shinji-SOC
+git clone https://github.com/Andy1218100/Shinji-SOC.git /opt/shinji-soc
+cd /opt/shinji-soc
 cp .env.example .env    # cambia POSTGRES_PASSWORD y SESSION_SECRET_KEY
 docker compose up -d --build
 docker compose exec ollama ollama pull qwen2.5:3b
@@ -42,7 +44,7 @@ docker compose logs server | grep "Codigo de instalacion"
 
 Abre `http://IP_DEL_SERVIDOR:8000`, escribe el código de instalación, crea la cuenta super admin y activa el MFA con tu teléfono. Después agrega tus servidores desde **Monitoreo > + Nuevo host**: el panel muestra el comando exacto para correr `agent/install.sh` en cada uno.
 
-Para publicarlo en tu dominio con HTTPS, crea un túnel en Cloudflare y pon su token en el `.env` (`COMPOSE_PROFILES=cloudflare` y `CLOUDFLARE_TUNNEL_TOKEN`). Para que se actualice solo cada hora desde GitHub: `sudo bash scripts/install_auto_update.sh`. El paso a paso completo, con los agentes y la solución de problemas, está en el [manual de instalación](docs/INSTALACION.md).
+Para publicarlo en tu dominio con HTTPS, crea un túnel en Cloudflare y pon su token en el `.env` (`COMPOSE_PROFILES=cloudflare` y `CLOUDFLARE_TUNNEL_TOKEN`). Para que se actualice solo cada hora desde GitHub: `sudo bash scripts/install_auto_update.sh`. Si ya lo tenías instalado en otra carpeta, `sudo bash scripts/move_to_opt.sh` lo mueve a `/opt/shinji-soc` sin perder la base. El paso a paso completo, con los agentes y la solución de problemas, está en el [manual de instalación](docs/INSTALACION.md).
 
 ### Agente: instalar y desinstalar
 
@@ -66,7 +68,7 @@ Después borra el servidor del panel (**Monitoreo** > el servidor > **Eliminar**
 
 El WAF es opcional y se instala en el servidor donde corre la aplicación web (y `cloudflared`). Los comandos `shinji-soc-waf` van en ese servidor, como root; los `curl` de prueba de los pasos 5 y 7, en cualquier equipo. Todo el detalle está en la [guía del WAF](docs/WAF.md).
 
-**0. Antes: panel y agente al día.** En el servidor del panel, `sudo bash scripts/update.sh` (o espera la actualización automática). Con la actualización automática del agente, en la hora siguiente el agente se pone en la misma versión; si es un agente instalado antes del 28 de noviembre de 2026, reinstálalo una vez: descarga el `install.sh` nuevo (ver arriba) y corre
+**0. Antes: panel y agente al día.** En el servidor del panel, `sudo bash /opt/shinji-soc/scripts/update.sh` (o espera la actualización automática). Con la actualización automática del agente, en la hora siguiente el agente se pone en la misma versión; si es un agente instalado antes del 28 de noviembre de 2026, reinstálalo una vez: descarga el `install.sh` nuevo (ver arriba) y corre
 
 ```bash
 sudo bash -c '. /opt/shinji-soc-agent/.env && bash /tmp/install.sh "$SHINJI_SOC_SERVER_URL" "$SHINJI_SOC_API_KEY" "${SHINJI_SOC_CA_FILE:-}"'

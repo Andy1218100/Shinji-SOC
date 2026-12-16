@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from app.schemas.common import UUIDStr
 
@@ -20,8 +20,7 @@ class AlertRuleOut(AlertRuleCreate):
     id: UUIDStr
     host_id: UUIDStr | None = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class AlertOut(BaseModel):
@@ -34,8 +33,7 @@ class AlertOut(BaseModel):
     resolved_at: datetime | None
     ai_summary: str | None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class AskRequest(BaseModel):

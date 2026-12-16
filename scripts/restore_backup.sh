@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Restaura un respaldo de ./backups sobre la base de Shinji SOC.
 #
-# Uso (desde la carpeta del proyecto):
-#   bash scripts/restore_backup.sh backups/shinjisoc-AAAAMMDD-HHMMSS.dump
+# Uso (como root, desde la carpeta del panel, /opt/shinji-soc):
+#   sudo bash scripts/restore_backup.sh backups/shinjisoc-AAAAMMDD-HHMMSS.dump
 #
 # Pasos (los que indica TimescaleDB para pg_restore, sin -j:
 # https://docs.timescale.com/self-hosted/latest/backup-and-restore/logical-backup):
@@ -12,14 +12,14 @@
 #   4. pg_restore, timescaledb_post_restore(), ANALYZE
 #   5. vuelve a levantar server y backup
 # Restaurar en una version de TimescaleDB distinta a la del respaldo puede
-# fallar: la imagen es timescale/timescaledb:latest-pg16.
+# fallar: la version de la imagen esta fija en docker-compose.yml.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
 dump="${1:-}"
 if [ -z "$dump" ] || [ ! -f "$dump" ]; then
-  echo "Uso: bash scripts/restore_backup.sh backups/shinjisoc-AAAAMMDD-HHMMSS.dump" >&2
+  echo "Uso: sudo bash scripts/restore_backup.sh backups/shinjisoc-AAAAMMDD-HHMMSS.dump" >&2
   ls -1t backups/shinjisoc-*.dump backups/proxsecure-*.dump 2>/dev/null | head -n 5 | sed 's/^/  disponible: /' >&2
   exit 1
 fi
