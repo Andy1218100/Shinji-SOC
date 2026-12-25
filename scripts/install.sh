@@ -1,0 +1,374 @@
+#!/usr/bin/env bash
+# Instala el panel de Shinji SOC en este equipo, de punta a punta:
+#   1. instala lo que falte (git, Docker Engine, Docker Compose v2) y quita
+#      lo que choca con Docker (podman-docker, docker.io, Compose v1...);
+#   2. comprueba el resultado con scripts/check_requirements.sh;
+#   3. crea el .env: pregunta la contrasena de la base de datos y genera la
+#      clave de las sesiones (lo demas se cambia despues en Configuracion);
+#   4. levanta los contenedores, descarga el modelo de IA y, si quieres,
+#      activa la actualizacion automatica;
+#   5. muestra la direccion del panel y el codigo para crear la cuenta admin.
+#
+#   sudo bash scripts/install.sh              desde /opt/shinji-soc ya clonado
+#   sudo bash install.sh                      suelto: clona en /opt/shinji-soc
+#
+# Opciones:
+#   --yes        no pregunta: contrasena de la base al azar, actualizacion
+#                automatica activada. Nunca borra datos sin preguntar: si
+#                haria falta, se detiene.
+#   --no-model   no descarga el modelo de IA (por ejemplo, si vas a usar
+#                Claude); se baja despues con
+#                docker compose exec ollama ollama pull qwen2.5:3b
+#
+# Se puede volver a correr: lo que ya esta hecho lo salta, y un .env que ya
+# existe no se toca.
+set -euo pipefail
+
+DEST=/opt/shinji-soc
+REPO_URL=https://github.com/Andy1218100/Shinji-SOC.git
+CONFLICTS="docker.io docker-compose docker-compose-v2 docker-doc docker-buildx podman-docker containerd runc"
+DOCKER_PKGS="docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin"
+GUIDE="docs/INSTALACION.md"
+
+ASSUME_YES=0
+PULL_MODEL=1
+for arg in "$@"; do
+  case "$arg" in
+    --yes) ASSUME_YES=1 ;;
+    --no-model) PULL_MODEL=0 ;;
+    -h|--help) sed -n '2,25p' "${BASH_SOURCE[0]:-$0}" 2>/dev/null || true; exit 0 ;;
+    *) echo "Opcion desconocida: $arg (usa --help)" >&2; exit 2 ;;
+  esac
+done
+
+step() { echo; echo "==> $*"; }
+info() { echo "    $*"; }
+die()  { echo; echo "ERROR: $*" >&2; exit 1; }
+
+# Preguntas: siempre a la terminal, aunque el script llegue por una tuberia.
+TTY=/dev/tty
+if [ "$ASSUME_YES" -eq 0 ] && ! { : <"$TTY"; } 2>/dev/null; then
+  die "no hay una terminal para hacer las preguntas: corre el instalador desde una sesion interactiva, o con --yes"
+fi
+# confirm "pregunta" S|N  -> 0 si la respuesta es si. Con --yes, la por defecto.
+confirm() {
+  local default=$2 answer hint="[s/N]"
+  [ "$default" = S ] && hint="[S/n]"
+  if [ "$ASSUME_YES" -eq 1 ]; then
+    [ "$default" = S ]
+    return
+  fi
+  read -r -p "    $1 $hint " answer <"$TTY" || answer=""
+  answer=${answer:-$default}
+  case "$answer" in s|S|si|SI|Si|y|Y) return 0 ;; *) return 1 ;; esac
+}
+
+[ "$EUID" -eq 0 ] || die "hay que correrlo como root: sudo bash $0"
+
+# ---------------------------------------------------------------- sistema
+. /etc/os-release 2>/dev/null || die "no se encuentra /etc/os-release: sistema no soportado"
+case "${ID:-}:${VERSION_ID:-}" in
+  ubuntu:22.04|ubuntu:24.04|ubuntu:26.04|ubuntu:26.10|debian:12|debian:13) ;;
+  *) die "${PRETTY_NAME:-este sistema} no esta soportado: el instalador sirve para Ubuntu 22.04, 24.04, 26.04 y 26.10, y Debian 12 y 13 (los que soporta Docker Engine)" ;;
+esac
+if command -v pveversion >/dev/null 2>&1; then
+  echo "Esto es un host de Proxmox VE. El panel va en una VM, no en el host ($GUIDE, seccion 2)."
+  confirm "Instalar igual en el host?" N || exit 1
+fi
+[ -d /run/systemd/system ] || die "este equipo no arranco con systemd: Docker y la actualizacion automatica lo necesitan"
+
+export DEBIAN_FRONTEND=noninteractive
+APT_UPDATED=0
+apt_update() { [ "$APT_UPDATED" -eq 1 ] || { apt-get update -q; APT_UPDATED=1; }; }
+pkg_installed() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q "install ok installed"; }
+
+# ---------------------------------------------------------------- codigo
+# Corrido suelto (descargado o por una tuberia), clona el repositorio en
+# /opt/shinji-soc y sigue con el instalador de ahi.
+SELF=${BASH_SOURCE[0]:-}
+REPO=""
+if [ -n "$SELF" ] && [ -f "$(dirname "$SELF")/../docker-compose.yml" ]; then
+  REPO=$(cd "$(dirname "$SELF")/.." && pwd)
+fi
+if [ -z "$REPO" ]; then
+  step "Codigo de Shinji SOC en $DEST"
+  if ! command -v git >/dev/null 2>&1; then
+    apt_update; apt-get install -y -q git ca-certificates
+  fi
+  if [ -d "$DEST/.git" ]; then
+    info "ya esta clonado"
+  elif [ -e "$DEST" ]; then
+    die "$DEST ya existe y no es una copia de Shinji SOC: muevela o borrala y vuelve a correr el instalador"
+  else
+    git clone -q "$REPO_URL" "$DEST"
+  fi
+  exec bash "$DEST/scripts/install.sh" "$@"
+fi
+cd "$REPO"
+if [ "$REPO" != "$DEST" ]; then
+  info "Aviso: el panel queda en $REPO. La guia lo instala en $DEST (scripts/move_to_opt.sh lo mueve)."
+fi
+
+# ---------------------------------------------------------------- requisitos
+step "Paquetes basicos"
+need=""
+for p in git ca-certificates curl openssl iproute2; do pkg_installed "$p" || need="$need $p"; done
+if [ -n "$need" ]; then
+  apt_update; apt-get install -y -q $need
+  info "instalado:$need"
+else
+  info "ya estaban: git, ca-certificates, curl, openssl, iproute2"
+fi
+
+# Docker Engine de verdad: el servicio responde, no es Podman y Compose es v2.
+docker_engine_ok() {
+  command -v docker >/dev/null 2>&1 || return 1
+  docker --version 2>&1 | grep -qi podman && return 1
+  local server major compose
+  server=$(docker info --format '{{.ServerVersion}}' 2>/dev/null | head -n1)
+  major=${server%%.*}
+  case "$major" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$major" -ge 20 ] || return 1
+  docker version 2>/dev/null | grep -qi podman && return 1
+  compose=$(docker compose version --short 2>/dev/null | head -n1)
+  compose=${compose#v}
+  case "$compose" in [2-9].*|[1-9][0-9].*) return 0 ;; *) return 1 ;; esac
+}
+
+step "Paquetes que chocan con Docker Engine"
+installed_conflicts=""
+for p in $CONFLICTS; do pkg_installed "$p" && installed_conflicts="$installed_conflicts $p"; done
+if [ -z "$installed_conflicts" ]; then
+  info "ninguno"
+else
+  # apt quita tambien lo que depende de ellos (por ejemplo podman): se
+  # muestra la lista completa antes de hacerlo.
+  removes=$(apt-get -s remove $installed_conflicts 2>/dev/null | awk '/^Remv /{print $2}' | sort -u | paste -sd' ' - || true)
+  echo "    Se van a quitar: ${removes:-$installed_conflicts}"
+  info "(la lista de las guias de Docker; podman-docker hace que el comando docker sea Podman, y docker-compose es la v1, que no arranca con Python 3.12)"
+  confirm "Quitarlos?" S || die "sin quitarlos, Docker Engine no se puede instalar bien ($GUIDE, seccion 2)"
+  apt-get remove -y -q $installed_conflicts
+  hash -r
+  # podman-docker y docker-ce-cli traen los dos /usr/bin/docker: al quitar
+  # el de Podman puede quedar Docker Engine sin su comando.
+  if pkg_installed docker-ce-cli && ! command -v docker >/dev/null 2>&1; then
+    apt-get install -y -q --reinstall docker-ce-cli
+    hash -r
+  fi
+fi
+
+# Podman que queda instalado: que no atienda el socket de Docker.
+if command -v podman >/dev/null 2>&1; then
+  step "Podman"
+  if systemctl is-enabled --quiet podman.socket 2>/dev/null || systemctl is-active --quiet podman.socket 2>/dev/null \
+     || systemctl is-active --quiet podman.service 2>/dev/null; then
+    systemctl disable --now podman.socket podman.service >/dev/null 2>&1 || true
+    info "apagado el servicio de Podman (podman.socket): ocupaba el lugar del socket de Docker"
+  else
+    info "instalado, sin servicio activo: no molesta"
+  fi
+  panel=$(podman ps -a --format '{{.Names}}' 2>/dev/null | grep -E '^(shinji-soc|shinjisoc|proxsecure|prox-secure)[-_]' || true)
+  if [ -n "$panel" ]; then
+    echo "    Contenedores de Podman de un intento anterior del panel (retienen sus puertos):"
+    printf '      %s\n' $panel
+    if confirm "Borrarlos? (solo estos; los demas de Podman no se tocan)" S; then
+      podman rm -f $panel >/dev/null
+      info "borrados"
+    else
+      info "quedan: si ocupan los puertos 5432, 11434 u 8000, la comprobacion de abajo lo va a decir"
+    fi
+  fi
+fi
+if [ -L /run/docker.sock ]; then
+  info "/run/docker.sock era un enlace a $(readlink /run/docker.sock): se borra para que lo cree Docker"
+  rm -f /run/docker.sock
+  systemctl restart docker.socket docker >/dev/null 2>&1 || true
+fi
+
+step "Docker Engine y Docker Compose v2"
+if docker_engine_ok; then
+  info "ya estaban: Docker $(docker info --format '{{.ServerVersion}}'), Compose $(docker compose version --short)"
+else
+  if ! pkg_installed docker-ce || ! pkg_installed docker-compose-plugin; then
+    # Repositorio oficial de Docker, como en sus guias para Ubuntu y Debian.
+    install -m 0755 -d /etc/apt/keyrings
+    curl -fsSL "https://download.docker.com/linux/$ID/gpg" -o /etc/apt/keyrings/docker.asc
+    chmod a+r /etc/apt/keyrings/docker.asc
+    cat > /etc/apt/sources.list.d/docker.sources <<EOF
+Types: deb
+URIs: https://download.docker.com/linux/$ID
+Suites: ${UBUNTU_CODENAME:-$VERSION_CODENAME}
+Components: stable
+Architectures: $(dpkg --print-architecture)
+Signed-By: /etc/apt/keyrings/docker.asc
+EOF
+    APT_UPDATED=0; apt_update
+    apt-get install -y -q $DOCKER_PKGS
+  fi
+  systemctl enable --now docker >/dev/null 2>&1 || true
+  systemctl restart docker
+  docker_engine_ok || die "Docker Engine no responde despues de instalarlo: revisa 'systemctl status docker' y 'docker info'"
+  info "Docker $(docker info --format '{{.ServerVersion}}'), Compose $(docker compose version --short)"
+fi
+
+step "Comprobacion de requisitos (scripts/check_requirements.sh)"
+if ! SHINJI_SOC_INSTALLER=1 bash scripts/check_requirements.sh; then
+  die "falta algo que el instalador no resuelve solo (por ejemplo un puerto ocupado por otro programa): resuelvelo con lo que indica cada [FALTA] y vuelve a correr el instalador"
+fi
+
+# ---------------------------------------------------------------- .env
+env_get() { sed -n "s/^$1=//p" .env | tail -n1; }
+env_set() {
+  # Sin sed: la contrasena podria tener caracteres que sed interpreta.
+  local key=$1 value=$2 tmp
+  tmp=$(mktemp .env.XXXXXX)
+  awk -v k="$key" -v v="$value" 'BEGIN { done = 0 }
+    index($0, k "=") == 1 && !done { print k "=" v; done = 1; next }
+    { print }
+    END { if (!done) print k "=" v }' .env > "$tmp"
+  chmod 600 "$tmp"
+  mv "$tmp" .env
+}
+
+# Caracteres que Docker Compose o el .env interpretan: $ (variables),
+# comillas, barra invertida, # (comentario), espacios.
+valid_password() {
+  local p=$1
+  [ "${#p}" -ge 12 ] || { info "tiene que tener al menos 12 caracteres"; return 1; }
+  case "$p" in
+    *'$'*|*'"'*|*"'"*|*'\'*|*'`'*|*'#'*|*' '*)
+      info "no puede tener \$, comillas, \\, \`, # ni espacios (Docker Compose los interpreta)"; return 1 ;;
+  esac
+  return 0
+}
+
+ask_db_password() {
+  local p1 p2
+  if [ "$ASSUME_YES" -eq 1 ]; then
+    DB_PASSWORD=$(openssl rand -hex 24)
+    info "contrasena de la base: generada al azar (queda en el .env)"
+    return
+  fi
+  echo "    Contrasena para la base de datos. Postgres la guarda al crear la base: eligela ahora."
+  echo "    Enter sin escribir nada = una al azar (queda en el .env; no hace falta recordarla)."
+  while true; do
+    read -r -s -p "    Contrasena: " p1 <"$TTY" || p1=""; echo
+    if [ -z "$p1" ]; then
+      DB_PASSWORD=$(openssl rand -hex 24)
+      info "generada al azar"
+      return
+    fi
+    valid_password "$p1" || continue
+    read -r -s -p "    Repitela:   " p2 <"$TTY" || p2=""; echo
+    [ "$p1" = "$p2" ] || { info "no coinciden, otra vez"; continue; }
+    DB_PASSWORD=$p1
+    return
+  done
+}
+
+step "Configuracion (.env)"
+if [ -f .env ]; then
+  info ".env ya existe: no se cambia lo que tiene"
+else
+  cp .env.example .env
+  chmod 600 .env
+fi
+project=$(docker compose config 2>/dev/null | sed -n '1s/^name: //p' || true)
+[ -n "$project" ] || die "docker compose no lee docker-compose.yml en $REPO (prueba: docker compose config)"
+db_volume="${project}_db_data"
+pw=$(env_get POSTGRES_PASSWORD)
+if [ -z "$pw" ] || [ "$pw" = change-me ]; then
+  if docker volume inspect "$db_volume" >/dev/null 2>&1; then
+    # La base ya existe (un intento anterior) con la contrasena de entonces:
+    # una nueva no le serviria.
+    echo "    Ya hay una base de datos de un intento anterior (volumen $db_volume)."
+    echo "    Tiene la contrasena de entonces: una nueva no entraria."
+    if [ "$ASSUME_YES" -eq 0 ] && confirm "Borrar esa base y empezar de cero? Se pierde lo que tenga" N; then
+      docker compose down >/dev/null 2>&1 || true
+      docker volume rm "$db_volume" >/dev/null
+      info "base anterior borrada"
+    else
+      again="vuelve a correr el instalador"
+      [ "$ASSUME_YES" -eq 1 ] && again="$again (sin --yes, para que pregunte si borrarla)"
+      die "la base anterior quedo como estaba. Para usarla, pon en $REPO/.env, en POSTGRES_PASSWORD, la contrasena con la que se creo; para empezar de cero, $again"
+    fi
+  fi
+  ask_db_password
+  env_set POSTGRES_PASSWORD "$DB_PASSWORD"
+  unset DB_PASSWORD
+fi
+secret=$(env_get SESSION_SECRET_KEY)
+if [ -z "$secret" ] || [ "$secret" = change-me-session-secret ]; then
+  env_set SESSION_SECRET_KEY "$(openssl rand -hex 32)"
+  info "clave de las sesiones (SESSION_SECRET_KEY): generada al azar"
+fi
+info "lo demas (Cloudflare, notificaciones, mapa, IA con Claude...) se configura despues en el panel, en Configuracion"
+
+# ---------------------------------------------------------------- arranque
+step "Levantando los contenedores (la primera vez descarga unos 11 GB: tarda varios minutos)"
+docker compose up -d --build
+
+info "esperando a que el panel responda..."
+up=0
+for _ in $(seq 1 60); do
+  if docker compose exec -T server python -c \
+    "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/login', timeout=5).status == 200 else 1)" \
+    >/dev/null 2>&1; then
+    up=1; break
+  fi
+  sleep 5
+done
+[ "$up" -eq 1 ] || die "el panel no respondio en 5 minutos: mira 'docker compose ps' y 'docker compose logs server'"
+info "el panel responde"
+
+if [ "$PULL_MODEL" -eq 1 ]; then
+  model=$(env_get OLLAMA_MODEL); model=${model:-qwen2.5:3b}
+  step "Modelo de IA $model (1,9 GB)"
+  if docker compose exec -T ollama ollama list 2>/dev/null | awk 'NR>1 {print $1}' | grep -qx "$model"; then
+    info "ya estaba descargado"
+  elif ! docker compose exec -T ollama ollama pull "$model"; then
+    info "Aviso: no se pudo descargar. El panel funciona igual, sin las explicaciones de la IA."
+    info "Reintenta con: docker compose exec ollama ollama pull $model"
+  fi
+fi
+
+if [ -f /etc/systemd/system/shinji-soc-update.timer ]; then
+  step "Actualizacion automatica"
+  info "ya estaba activada"
+else
+  step "Actualizacion automatica (cada hora, desde GitHub; respalda la base antes y vuelve atras si falla)"
+  if confirm "Activarla?" S; then
+    # Opcional: si falla, el panel ya quedo instalado igual.
+    bash scripts/install_auto_update.sh \
+      || info "Aviso: no se pudo activar (ver el mensaje de arriba). Se reintenta con: sudo bash scripts/install_auto_update.sh"
+  else
+    info "sin activar: se activa despues con sudo bash scripts/install_auto_update.sh"
+  fi
+fi
+
+# ---------------------------------------------------------------- final
+ip=$(hostname -I 2>/dev/null | awk '{print $1}' || true)
+bind=$(env_get SERVER_BIND)
+echo
+echo "================================================================"
+echo " Shinji SOC instalado en $REPO"
+echo "================================================================"
+if [ "${bind:-0.0.0.0}" = 127.0.0.1 ]; then
+  echo " Panel: solo desde este equipo (SERVER_BIND=127.0.0.1): http://127.0.0.1:8000"
+else
+  echo " Panel: http://${ip:-IP_DEL_SERVIDOR}:8000"
+fi
+code=$(docker compose logs server 2>/dev/null | grep -o 'Codigo de instalacion: .*' | tail -n1 | sed 's/^Codigo de instalacion: //' || true)
+if [ -n "$code" ]; then
+  echo
+  echo " Crea la cuenta super admin: abre el panel y usa este codigo de instalacion:"
+  echo "   $code"
+  echo " Pide MFA: ten a mano la app de autenticacion del telefono ($GUIDE, seccion 4)."
+else
+  echo " Ya hay cuentas creadas: entra con la tuya."
+fi
+echo
+echo " Siguientes pasos ($GUIDE):"
+echo "   - seccion 5: publicar el panel con Cloudflare Tunnel (HTTPS)"
+echo "   - seccion 6: agregar los servidores a vigilar (agentes)"
+echo "================================================================"

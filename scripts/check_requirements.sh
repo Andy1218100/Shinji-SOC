@@ -191,7 +191,12 @@ done
 
 echo
 if [ "$missing" -eq 0 ]; then
-  echo "Listo: no falta nada obligatorio. Sigue con docs/INSTALACION.md, seccion 3."
+  # scripts/install.sh lo llama y sigue solo: ahi no se manda a la guia.
+  if [ -n "${SHINJI_SOC_INSTALLER:-}" ]; then
+    echo "Listo: no falta nada obligatorio."
+  else
+    echo "Listo: no falta nada obligatorio. Sigue con docs/INSTALACION.md, seccion 3."
+  fi
   exit 0
 fi
 echo "Falta(n) $missing cosa(s) obligatoria(s): resuelvelas con lo indicado en cada una ($GUIDE)."

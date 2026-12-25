@@ -27,23 +27,21 @@ Shinji SOC watches Linux servers (Debian, Ubuntu, Proxmox VE) from a web panel t
 
 ## Requirements
 
-- **Server:** Linux with Docker Engine (not Podman), Compose v2 and git, 6 GB of free memory for Docker and 20 GB of disk. No GPU needed.
+- **Server:** Ubuntu 22.04, 24.04, 26.04 or 26.10, or Debian 12 or 13, with `systemd`; 6 GB of free memory for Docker, 20 GB of disk and 4 cores. No GPU needed. The installer sets up Docker Engine and Docker Compose v2 (Podman does not work).
 - **To publish it (optional):** a free Cloudflare account with a domain.
 - **Monitored servers:** Debian, Ubuntu or derivatives with `systemd`, and root access.
 
 ## Quick start
 
-As root (or with `sudo`), the panel goes in `/opt/shinji-soc`. If the server does not have Docker Engine yet, or has Podman, first follow [Preparar el servidor del panel](docs/INSTALACION.md#preparar-el-servidor-del-panel) (commands for Ubuntu and Debian, in Spanish).
+As root (or with `sudo`), the panel goes in `/opt/shinji-soc`:
 
 ```bash
+apt update && apt install -y git
 git clone https://github.com/Andy1218100/Shinji-SOC.git /opt/shinji-soc
-cd /opt/shinji-soc
-bash scripts/check_requirements.sh   # checks Docker, Compose v2, ports, memory and disk
-cp .env.example .env    # change POSTGRES_PASSWORD and SESSION_SECRET_KEY
-docker compose up -d --build
-docker compose exec ollama ollama pull qwen2.5:3b
-docker compose logs server | grep "Codigo de instalacion"
+bash /opt/shinji-soc/scripts/install.sh
 ```
+
+The installer (in Spanish) installs what is missing (Docker Engine and Docker Compose v2) and removes what conflicts with Docker, such as `podman-docker` or Compose v1, showing first what it will remove. It checks the requirements, asks for the database password (Enter generates a random one) and generates the session key. Then it starts the panel, downloads the AI model, offers automatic updates and prints the installation code. Everything else is configured later in the panel. Details in [Instalar el servidor](docs/INSTALACION.md#3-instalar-el-servidor).
 
 Open `http://SERVER_IP:8000`, enter the installation code, create the super admin account and enable MFA with your phone. Then add your servers from **Monitoreo > + Nuevo host**: the panel shows the exact command to run `agent/install.sh` on each server.
 
@@ -80,7 +78,7 @@ Admins can also switch the mode from the host page in the panel (asks for the MF
 
 Step by step, tests and false positives: [README.md](README.md#waf-paso-a-paso) and the [WAF guide](docs/WAF.md) (Spanish).
 
-To publish it on your domain over HTTPS, create a tunnel in Cloudflare and put its token in `.env` (`COMPOSE_PROFILES=cloudflare` and `CLOUDFLARE_TUNNEL_TOKEN`). To update automatically every hour from GitHub: `sudo bash scripts/install_auto_update.sh`. If you already installed it in another folder, `sudo bash scripts/move_to_opt.sh` moves it to `/opt/shinji-soc` without losing the database. The full step-by-step guide (agents, backups, troubleshooting) is in the [installation manual](docs/INSTALACION.md), in Spanish.
+To publish it on your domain over HTTPS, create a tunnel in Cloudflare and put its token in `.env` (`COMPOSE_PROFILES=cloudflare` and `CLOUDFLARE_TUNNEL_TOKEN`). If you did not enable automatic updates during install: `sudo bash scripts/install_auto_update.sh`. If you already installed it in another folder, `sudo bash scripts/move_to_opt.sh` moves it to `/opt/shinji-soc` without losing the database. The full step-by-step guide (agents, backups, troubleshooting) is in the [installation manual](docs/INSTALACION.md), in Spanish.
 
 ## Limitations
 

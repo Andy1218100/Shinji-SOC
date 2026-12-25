@@ -53,6 +53,8 @@ Cloudflare es opcional: el panel también funciona solo en tu red, por `http://I
 
 ### Preparar el servidor del panel
 
+> **El instalador de la [sección 3](#3-instalar-el-servidor) hace todo esto solo.** Estos son los mismos pasos a mano, por si prefieres hacerlos tú o el instalador se detiene en alguno.
+
 Para Ubuntu 22.04, 24.04, 26.04 y 26.10, y Debian 12 y 13: los sistemas que soporta Docker Engine ([Ubuntu](https://docs.docker.com/engine/install/ubuntu/), [Debian](https://docs.docker.com/engine/install/debian/)). Los comandos siguen esas dos guías oficiales y se corren **como root**, en orden.
 
 El panel necesita **Docker Engine** de Docker con el plugin **Docker Compose v2**. No sirven Podman, aunque traiga el comando `docker`, ni el `docker-compose` (v1) de la distribución.
@@ -158,6 +160,10 @@ El panel se instala en `/opt/shinji-soc`. Los comandos de esta guía se corren *
 **1. Descarga el código.** Hazlo con `git clone` (no descargando un zip): la actualización automática usa git.
 
 ```bash
+sudo apt update && sudo apt install -y git
+```
+
+```bash
 sudo git clone https://github.com/Andy1218100/Shinji-SOC.git /opt/shinji-soc
 ```
 
@@ -167,7 +173,41 @@ cd /opt/shinji-soc
 
 > **¿Ya tienes el panel instalado en otra carpeta?** Muévelo con `scripts/move_to_opt.sh` (ver [Mover el panel a /opt/shinji-soc](#mover-el-panel-a-optshinji-soc)); no lo clones de nuevo.
 
-**2. Comprueba los requisitos.** Solo revisa, no cambia nada:
+**2. Corre el instalador**
+
+```bash
+sudo bash scripts/install.sh
+```
+
+Hace, en orden:
+
+1. **Instala lo que falta:** git, curl, Docker Engine y Docker Compose v2, desde el repositorio oficial de Docker, como en [Preparar el servidor del panel](#preparar-el-servidor-del-panel). Si ya están, los salta.
+2. **Quita lo que choca con Docker Engine:** `podman-docker`, `docker.io`, el Compose v1 y el resto de la lista de las guías de Docker. Antes muestra todo lo que `apt` va a quitar (también lo que depende de esos paquetes, como Podman) y pregunta. Si Podman queda instalado, apaga su servicio y borra el enlace que deja en el lugar del socket de Docker. Si hay contenedores de Podman de un intento anterior del panel (`shinji-soc-...`), pregunta si borrarlos; los demás no los toca.
+3. **Comprueba el resultado** con `scripts/check_requirements.sh`. Si queda algo que no puede resolver solo, como un puerto ocupado por otro programa, se detiene y dice cómo resolverlo.
+4. **Crea el `.env`** y pregunta lo único que hay que decidir antes de arrancar: **la contraseña de la base de datos**. Pide escribirla dos veces y no la muestra. Al menos 12 caracteres, sin `$`, comillas, `\`, `` ` ``, `#` ni espacios, porque Docker Compose los interpreta. Si aprietas Enter sin escribir nada, genera una al azar; queda en el `.env` y no hace falta recordarla. La clave de las sesiones (`SESSION_SECRET_KEY`) la genera sola. Lo demás queda como en `.env.example` y se cambia después desde el panel, en **Configuración**.
+5. **Levanta los contenedores** y espera a que el panel responda. La primera vez descarga unos 11 GB de imágenes y tarda varios minutos.
+6. **Descarga el modelo de IA** (`qwen2.5:3b`, 1,9 GB). Si falla, el panel funciona igual; se reintenta con `docker compose exec ollama ollama pull qwen2.5:3b`.
+7. **Pregunta si activar la [actualización automática](#8-actualización-automática).**
+8. **Muestra la dirección del panel y el código de instalación** para crear la cuenta super admin ([sección 4](#4-primer-ingreso-la-cuenta-super-admin)).
+
+Se puede volver a correr: lo que ya está hecho lo salta, y un `.env` que ya existe no lo cambia. Nunca borra datos sin preguntar. Si encuentra una base de datos de un intento anterior y el `.env` no tiene su contraseña, pregunta si borrarla; si no, se detiene, porque una contraseña nueva no entraría en esa base.
+
+| Opción | Para |
+|---|---|
+| `--yes` | No preguntar nada: contraseña de la base al azar y actualización automática activada. Si hiciera falta borrar algo, se detiene. |
+| `--no-model` | No descargar el modelo de IA (por ejemplo, si vas a usar Claude). |
+
+> **Elige la contraseña de la base al instalar.** Postgres la lee una sola vez, cuando crea la base; cambiarla después en el `.env` no la cambia en la base (ver [Cambié la contraseña de la base de datos](#cambié-la-contraseña-de-la-base-de-datos-en-el-env)).
+
+> **Importante:** el `.env` contiene contraseñas y claves. No lo subas a ningún repositorio (ya está en `.gitignore`). El instalador lo deja legible solo para root.
+
+> **Por qué este modelo:** en una PC sin GPU, `llama3.1:8b` tardó unos 9 minutos en una sola respuesta, y `qwen2.5:3b` responde en segundos. Si tu servidor tiene GPU, puedes elegir un modelo más grande en Configuración > Inteligencia artificial.
+
+### Instalar a mano, sin el instalador
+
+Los mismos pasos que hace `scripts/install.sh`, uno por uno. Antes, prepara el servidor con [Preparar el servidor del panel](#preparar-el-servidor-del-panel).
+
+**1. Comprueba los requisitos.** Solo revisa, no cambia nada:
 
 ```bash
 bash scripts/check_requirements.sh
@@ -181,7 +221,7 @@ Tiene que terminar con "Listo: no falta nada obligatorio". Cada `[FALTA]` trae d
 - la memoria, el disco y los núcleos;
 - que se resuelvan GitHub, Docker Hub y el registro de modelos de Ollama.
 
-**3. Crea el archivo de configuración**
+**2. Crea el archivo de configuración**
 
 ```bash
 cp .env.example .env
@@ -204,7 +244,7 @@ Todo lo demás se puede dejar como está y ajustar después desde el panel, en *
 
 > **Importante:** el `.env` contiene contraseñas y claves. No lo subas a ningún repositorio (ya está en `.gitignore`).
 
-**4. Levanta los contenedores**
+**3. Levanta los contenedores**
 
 ```bash
 docker compose up -d --build
@@ -212,7 +252,7 @@ docker compose up -d --build
 
 La primera vez tarda varios minutos: descarga unos 11 GB de imágenes.
 
-**5. Descarga el modelo de IA**
+**4. Descarga el modelo de IA**
 
 ```bash
 docker compose exec ollama ollama pull qwen2.5:3b
@@ -220,9 +260,7 @@ docker compose exec ollama ollama pull qwen2.5:3b
 
 Son 1,9 GB. Sin el modelo, el panel funciona igual, pero los eventos y las vulnerabilidades no tienen explicación de la IA.
 
-> **Por qué este modelo:** en una PC sin GPU, `llama3.1:8b` tardó unos 9 minutos en una sola respuesta, y `qwen2.5:3b` responde en segundos. Si tu servidor tiene GPU, puedes elegir un modelo más grande en Configuración > Inteligencia artificial.
-
-**6. Comprueba que todo esté corriendo**
+**5. Comprueba que todo esté corriendo**
 
 ```bash
 docker compose ps
@@ -232,7 +270,7 @@ docker compose ps
 
 ## 4. Primer ingreso: la cuenta super admin
 
-**1. Busca el código de instalación.** El servidor lo escribe en su log al arrancar, mientras no exista ninguna cuenta:
+**1. Busca el código de instalación.** El instalador lo muestra al terminar. Si no lo tienes a mano, el servidor lo escribe en su log al arrancar, mientras no exista ninguna cuenta:
 
 ```bash
 docker compose logs server | grep "Codigo de instalacion"
