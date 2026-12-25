@@ -21,9 +21,9 @@
   </div>
   <p style="font-size: var(--text-xs); color: var(--text-muted); margin-top: var(--space-2);">
     El comando usa la direccion con la que abriste el panel (<strong id="new-host-origin"></strong>): si ese servidor
-    no llega a ella, cambiala por una que si alcance (IP de la red, VPN). Si el panel usa un certificado propio (no publico),
-    agrega al final la ruta de su CA (ver docs/AGENTE.md). La API key no se vuelve a mostrar; si la pierdes, hay que crear
-    el host de nuevo.
+    no llega a ella, cambiala por una que si alcance (IP de la red, VPN). Con el certificado propio del panel, el comando
+    descarga primero su CA (<code>/ca.crt</code>) y comprueba su huella, para que el agente confie en el HTTPS del panel
+    (ver docs/AGENTE.md). La API key no se vuelve a mostrar; si la pierdes, hay que crear el host de nuevo.
   </p>
   <button class="sm ghost" id="dismiss-host-cmd-btn" type="button" style="margin-top: var(--space-3);">Entendido, ocultar</button>
 </section>
@@ -117,7 +117,7 @@
 </section>
 
 {% if user.is_admin %}
-<script>
+<script nonce="{{ csp_nonce(request) }}">
 const showFormBtn = document.getElementById('show-new-host-form-btn');
 const form = document.getElementById('create-host-form');
 // La direccion que ve el navegador: detras del tunel el servidor recibe
@@ -127,10 +127,23 @@ const serverOrigin = window.location.origin;
 showFormBtn.addEventListener('click', () => { form.style.display = 'flex'; showFormBtn.style.display = 'none'; });
 document.getElementById('cancel-new-host-btn').addEventListener('click', () => { form.style.display = 'none'; showFormBtn.style.display = 'inline-flex'; });
 
+// Certificado de la CA propia del panel (scripts/tls_cert.sh): el agente
+// tiene que confiar en ella. El comando la baja de /ca.crt y comprueba su
+// hash (el de esta pagina, que llego por una sesion iniciada) antes de usarla.
+const agentCa = {{ agent_ca | tojson }};
+const caNeeded = !!agentCa && window.location.protocol === 'https:'
+  && agentCa.names.includes(window.location.hostname.toLowerCase());
+
+function installCommand(apiKey) {
+  if (!caNeeded) return `sudo bash /tmp/install.sh ${serverOrigin} ${apiKey}`;
+  const ca = '/tmp/shinji-soc-ca.crt';
+  return `curl -fsSk ${serverOrigin}/ca.crt -o ${ca} && echo "${agentCa.sha256}  ${ca}" | sha256sum -c --quiet && `
+    + `sudo bash /tmp/install.sh ${serverOrigin} ${apiKey} ${ca}`;
+}
+
 function showNewHostPanel(name, apiKey) {
   document.getElementById('new-host-name').textContent = name;
-  document.getElementById('new-host-cmd').textContent =
-    `sudo bash /tmp/install.sh ${serverOrigin} ${apiKey}`;
+  document.getElementById('new-host-cmd').textContent = installCommand(apiKey);
   document.getElementById('new-host-origin').textContent = serverOrigin;
   document.getElementById('new-host-panel').style.display = 'block';
   document.getElementById('new-host-panel').scrollIntoView({ behavior: 'smooth' });
@@ -147,6 +160,8 @@ document.getElementById('dismiss-host-cmd-btn').addEventListener('click', () => 
   document.getElementById('new-host-panel').style.display = 'none';
 });
 
+function escHost(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
 function addHostRow(host) {
   const emptyState = document.getElementById('hosts-empty-state');
   let table = document.getElementById('hosts-table');
@@ -161,9 +176,9 @@ function addHostRow(host) {
   if (emptyState) emptyState.remove();
   table.querySelector('tbody').insertAdjacentHTML('beforeend', `
     <tr data-host-row="${host.id}">
-      <td><a class="status idle" href="/hosts/${host.id}"><span class="dot idle"></span>${host.name}</a></td>
+      <td><a class="status idle" href="/hosts/${escHost(host.id)}"><span class="dot idle"></span>${escHost(host.name)}</a></td>
       <td>-%</td><td>-%</td><td>-%</td><td>-</td><td>nunca</td><td>-</td>
-      <td><button class="sm danger" data-delete-host="${host.id}" data-host-name="${host.name}">Eliminar</button></td>
+      <td><button class="sm danger" data-delete-host="${escHost(host.id)}" data-host-name="${escHost(host.name)}">Eliminar</button></td>
     </tr>`);
   wireDeleteHostButtons();
 }

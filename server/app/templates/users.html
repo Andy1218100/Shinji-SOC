@@ -43,7 +43,7 @@
   </div>
 </section>
 
-<script>
+<script nonce="{{ csp_nonce(request) }}">
 const isSuper = {{ 'true' if user.is_superadmin else 'false' }};
 function esc(v) { return String(v ?? '').replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 // Igual que users._check_can_manage: super admin intocable desde el panel,

@@ -155,8 +155,16 @@ def _message_text(value) -> str:
 def _read_journal(state: dict) -> list[dict]:
     args = ["journalctl", "-o", "json", "--no-pager", "-q"]
     cursor = state.get("journal_cursor")
-    # Primera vez: solo lo de ahora en adelante, no todo el historico.
-    args += ["--after-cursor", cursor] if cursor else ["--since", "-1min"]
+    if cursor:
+        args += ["--after-cursor", cursor]
+    else:
+        # Primera vez: desde que arranco el agente, no todo el historico ni
+        # el minuto anterior, que es su propia instalacion (crea la cuenta
+        # shinji-soc, la agrega a "adm" y reinicia fail2ban) y daria
+        # alertas falsas. Hasta el primer mensaje no hay cursor: se guarda
+        # el inicio para no perder lo que pase entre una lectura y la otra.
+        since = state.setdefault("journal_since", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+        args += ["--since", since]
     r = subprocess.run(args + JOURNAL_MATCHES, capture_output=True, text=True, timeout=30)
     if r.returncode != 0:
         raise RuntimeError(f"journalctl fallo: {r.stderr.strip()[:200]}")

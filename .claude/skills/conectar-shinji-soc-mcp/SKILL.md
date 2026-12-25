@@ -37,7 +37,7 @@ Saluda en una línea ("Te ayudo a conectar Claude con tu panel Shinji SOC; son u
    - "Claude Desktop": la aplicación de escritorio de Claude.
 2. **"¿Cómo abres tu panel Shinji SOC en el navegador?"** (encabezado: "Panel")
    - "Con un dominio https (Recomendado)": por ejemplo `https://panel.midominio.com`, publicado con Cloudflare Tunnel.
-   - "Con una IP de mi red": por ejemplo `http://192.168.1.50:8000`.
+   - "Con una IP de mi red": por ejemplo `https://192.168.1.50:8000` (las instalaciones anteriores al HTTPS por defecto usan `http://`). Con `https://` hace falta la CA de la instalación: descárgala de `https://IP:8000/ca.crt`, pide a la persona comparar su huella con la de Configuración > Seguridad > HTTPS y certificado, y pásala en `SHINJI_SOC_CA_FILE`.
    - "Solo tengo acceso por SSH": el panel no está publicado; entro al servidor por SSH.
    - "Claude corre en el mismo servidor": esta terminal está en el servidor del panel.
 3. **"¿Ya tienes el token de auditoría del panel?"** (encabezado: "Token")
@@ -52,14 +52,14 @@ Saluda en una línea ("Te ayudo a conectar Claude con tu panel Shinji SOC; son u
 Según las respuestas:
 
 - **Dirección del panel.** Pregunta "¿Cuál es la dirección de tu panel?" con opciones de ejemplo según la respuesta 2 y la indicación de escribir la suya en "Other". Normalízala: sin barra final, con `https://` o `http://`. Si escribió un dominio sin esquema, usa `https://`.
-- **"Solo tengo acceso por SSH".** Pide el usuario y el servidor SSH (`usuario@servidor`). La dirección será `http://localhost:8000`, a través de un túnel SSH que la persona tiene que dejar abierto mientras use la auditoría. Dale el comando y espera a que diga que lo abrió:
+- **"Solo tengo acceso por SSH".** Pide el usuario y el servidor SSH (`usuario@servidor`). La dirección será `https://localhost:8000` (con la CA de la instalación en `SHINJI_SOC_CA_FILE`; `http://localhost:8000` si el panel no usa HTTPS), a través de un túnel SSH que la persona tiene que dejar abierto mientras use la auditoría. Dale el comando y espera a que diga que lo abrió:
 
   ```
   ssh -N -L 8000:127.0.0.1:8000 usuario@servidor
   ```
 
-  Si el puerto 8000 de su equipo está ocupado, usa otro (por ejemplo `8765:127.0.0.1:8000` y la dirección `http://localhost:8765`).
-- **"Claude corre en el mismo servidor".** La dirección es `http://localhost:8000`. Si estás dentro de la carpeta del proyecto, `server.py` lee el token solo del `.env` de esa carpeta: puedes leer el `.env` para confirmar que `AUDIT_API_TOKEN` tiene valor (sin mostrarlo) y saltarte la pregunta del token.
+  Si el puerto 8000 de su equipo está ocupado, usa otro (por ejemplo `8765:127.0.0.1:8000` y la dirección `https://localhost:8765`).
+- **"Claude corre en el mismo servidor".** No hace falta dar la dirección: `server.py` usa `https://localhost:8000` con `certs/ca.crt` si el `.env` tiene `SERVER_TLS=true`, y `http://localhost:8000` si no. Si estás dentro de la carpeta del proyecto, `server.py` lee el token solo del `.env` de esa carpeta: puedes leer el `.env` para confirmar que `AUDIT_API_TOKEN` tiene valor (sin mostrarlo) y saltarte la pregunta del token.
 - **"No, explícame cómo sacarlo".** Explica, y espera a que la persona confirme que lo tiene:
   1. En el panel: **Configuración > Inteligencia artificial > Auditoría con Claude Code > Generar nuevo** (pide su código de la app de autenticación). Solo la cuenta super admin entra a Configuración.
   2. El panel no muestra el token completo. Se lee en el servidor del panel, dentro de la carpeta del proyecto: `grep AUDIT_API_TOKEN .env`
@@ -114,7 +114,7 @@ La respuesta es una línea JSON con `"isError"` y un texto. Interprétala así y
 | `respondio 403: Auditoria externa desactivada` | El panel no tiene token de auditoría. | Que lo genere en Configuración (paso 2). |
 | `respondio 403: error code: 1010` | Cloudflare bloquea la identificación de una copia vieja de `server.py` (anterior a la versión 1.1.0). | Descargar `server.py` de nuevo (paso 3) y repetir la prueba. |
 | `respondio 403` con HTML de Cloudflare ("Just a moment", "Attention Required") | Una regla de Cloudflare (Access, WAF o protección contra bots) bloquea a clientes que no son navegadores. | En Cloudflare, exceptuar la ruta `/api/v1/` del dominio del panel, o quitar Access de esa ruta. |
-| `respondio 404` o `502` | La dirección no lleva al panel. | Revisar la dirección; con Cloudflare, que la ruta del túnel apunte a `http://server:8000` (o `http://localhost:8000` si `cloudflared` corre fuera de Docker). |
+| `respondio 404` o `502` | La dirección no lleva al panel. | Revisar la dirección; con Cloudflare, que la ruta del túnel apunte a `https://server:8000` con No TLS Verify (o `http://server:8000` si el panel no usa HTTPS). |
 | `CERTIFICATE_VERIFY_FAILED` | El equipo no confía en el certificado del panel. | Con Cloudflare no debería pasar: revisar que la dirección sea el dominio. Con un certificado propio, agregar `SHINJI_SOC_CA_FILE` con el certificado raíz de esa CA. |
 | `No se pudo conectar` / `timed out` / `Connection refused` | No se llega al panel. | Revisar la dirección y la red; con túnel SSH, que siga abierto. |
 | `SHINJI_SOC_CA_FILE apunta a un archivo que no existe` | Ruta del certificado mal escrita. | Corregir la ruta. |
@@ -179,5 +179,5 @@ Recuérdale que cada lote consume parte del límite de uso de su plan de Claude,
 ## Referencia
 
 - Guía completa del servidor MCP: https://github.com/Andy1218100/Shinji-SOC/blob/main/docs/MCP.md
-- `server.py` lee `SHINJI_SOC_URL` (por defecto `http://localhost:8000`), `SHINJI_SOC_AUDIT_TOKEN` (si falta, `AUDIT_API_TOKEN` del `.env` de la carpeta del proyecto) y `SHINJI_SOC_CA_FILE` (opcional).
+- `server.py` lee `SHINJI_SOC_URL` (por defecto `https://localhost:8000` si el `.env` tiene `SERVER_TLS=true`, si no `http://localhost:8000`), `SHINJI_SOC_AUDIT_TOKEN` (si falta, `AUDIT_API_TOKEN` del `.env` de la carpeta del proyecto) y `SHINJI_SOC_CA_FILE` (opcional).
 - Herramientas que expone: `obtener_informe` (trae textos de la IA local sin auditar: `vulnerabilidades`, `eventos` o `informes`) y `enviar_auditoria` (guarda veredictos, correcciones y reglas).

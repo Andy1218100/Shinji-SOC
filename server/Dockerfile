@@ -9,5 +9,6 @@ COPY . .
 
 EXPOSE 8000
 
-# Sin --reload: eso es solo para desarrollo (docker-compose.dev.yml).
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-graceful-shutdown", "10"]
+# uvicorn con HTTPS si SERVER_TLS=true (app/serve.py). Sin --reload: eso es
+# solo para desarrollo (docker-compose.dev.yml).
+CMD ["python", "-m", "app.serve"]

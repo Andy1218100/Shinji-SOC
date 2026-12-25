@@ -22,6 +22,15 @@ set -euo pipefail
 DEST=/opt/shinji-soc
 UNIT=shinji-soc-update
 HEALTH_TIMEOUT="${SHINJI_SOC_HEALTH_TIMEOUT:-180}"
+# Comprobacion de que el panel responde, desde dentro de su contenedor:
+# primero por HTTPS (SERVER_TLS=true) y si no por HTTP. Sin verificar el
+# certificado: es el contenedor hablando consigo mismo.
+PANEL_CHECK="import ssl, sys, urllib.request as u
+c = ssl._create_unverified_context()
+def ok(s):
+    try: return u.urlopen(s + '://127.0.0.1:8000/login', timeout=5, context=c).status == 200
+    except Exception: return False
+sys.exit(0 if ok('https') or ok('http') else 1)"
 SRC="$(cd "$(dirname "$0")/.." && pwd -P)"
 
 CHECK_ONLY=0
@@ -97,7 +106,7 @@ docker compose up -d
 
 waited=0
 until docker compose exec -T server python -c \
-  "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/login', timeout=5).status == 200 else 1)" \
+  "$PANEL_CHECK" \
   >/dev/null 2>&1; do
   [ "$waited" -ge "$HEALTH_TIMEOUT" ] && fail "el panel no respondio en ${HEALTH_TIMEOUT} s desde $DEST. Revisa: cd $DEST && docker compose logs server"
   sleep 5

@@ -8,6 +8,7 @@ El agente es el programa que se instala en cada servidor Linux que quieres vigil
 - [Qué deja instalado y qué manda](#qué-deja-instalado-y-qué-manda)
 - [Ajustes después de instalar](#ajustes-después-de-instalar)
 - [Reinstalar, actualizar o cambiar la dirección del panel](#reinstalar-actualizar-o-cambiar-la-dirección-del-panel)
+- [Pasar a HTTPS](#pasar-a-https)
 - [Desinstalar](#desinstalar)
 - [Problemas frecuentes](#problemas-frecuentes)
 
@@ -16,6 +17,8 @@ El agente es el programa que se instala en cada servidor Linux que quieres vigil
 - **Sistema:** Debian, Ubuntu o derivados, con `apt` y `systemd`. Probado en Proxmox VE 8 (Debian 13).
 - **Acceso:** `root` o `sudo`.
 - **Red:** el servidor tiene que poder llegar al panel: por internet a tu dominio, si lo publicaste con Cloudflare Tunnel, o por la red al puerto 8000.
+
+El servidor donde corre el panel no hace falta agregarlo: el instalador del panel le instala su agente y aparece solo en **Monitoreo**.
 - **Del panel:** una cuenta con rol admin, para crear el servidor y obtener su API key.
 
 No hace falta preparar nada más: el instalador agrega lo que falte (`python3`, `python3-venv`, `python3-pip`, `sudo`, `fail2ban` y `acl`).
@@ -58,13 +61,21 @@ En el servidor que vas a vigilar, como root. Es el comando que mostró el panel,
 sudo bash /tmp/install.sh https://panel.tudominio.com LA_API_KEY
 ```
 
-Sin Cloudflare Tunnel, usa la dirección del panel en tu red: `http://IP_DEL_SERVIDOR:8000`.
+**Sin Cloudflare Tunnel**, con la dirección del panel en tu red (`https://IP_DEL_SERVIDOR:8000`), el comando que muestra el panel es más largo: primero descarga la CA de la instalación desde el panel, comprueba que su huella SHA-256 sea la que el panel conoce, y recién entonces instala el agente con esa CA como tercer argumento:
 
-**Panel con un certificado propio** (HTTPS con una CA que no es pública, por ejemplo detrás de tu propio proxy): agrega al final la ruta del certificado raíz de esa CA, copiado antes al servidor. Con Cloudflare Tunnel no hace falta.
+```bash
+curl -fsSk https://IP_DEL_SERVIDOR:8000/ca.crt -o /tmp/shinji-soc-ca.crt && echo "HUELLA  /tmp/shinji-soc-ca.crt" | sha256sum -c --quiet && sudo bash /tmp/install.sh https://IP_DEL_SERVIDOR:8000 LA_API_KEY /tmp/shinji-soc-ca.crt
+```
+
+`HUELLA` es la del archivo `certs/ca.crt` del panel (`sha256sum certs/ca.crt` en el servidor del panel); el panel ya la pone en el comando. El `-k` de `curl` es solo para esa descarga: lo que asegura que la CA es la correcta es la comprobación de la huella. Si alguien en el medio la cambiara, `sha256sum` falla y el agente no se instala. El agente guarda la CA en `/opt/shinji-soc-agent/ca.crt` y verifica con ella cada conexión al panel.
+
+**Panel con otro certificado que no es público** (por ejemplo, detrás de tu propio proxy con la CA de tu empresa): agrega al final la ruta del certificado raíz de esa CA, copiado antes al servidor. Con Cloudflare Tunnel no hace falta.
 
 ```bash
 sudo bash /tmp/install.sh https://panel.interno LA_API_KEY /tmp/ca.crt
 ```
+
+Con un panel por `http://` (instalaciones anteriores o `SERVER_TLS=false`), usa `http://IP_DEL_SERVIDOR:8000` y sin tercer argumento.
 
 Tiene que ser `bash` (no `sh`). El instalador tarda uno o dos minutos: instala las dependencias, crea el usuario del agente y deja el servicio corriendo. Al final indica si fail2ban quedó activo; sin fail2ban, los bloqueos de IP desde el panel no funcionan.
 
@@ -198,6 +209,28 @@ Sin tercer argumento, el agente deja de usar el certificado propio que tuviera y
 
 Si instalaste el panel de cero (base de datos nueva), las API keys anteriores ya no existen: crea el servidor de nuevo en el panel e instala con la API key nueva.
 
+## Pasar a HTTPS
+
+Cuando el panel pasa de `http://` a `https://` con el certificado de la instalación ([manual de instalación](INSTALACION.md#instalaciones-anteriores-que-usaban-http)), cada agente que apuntaba a `http://IP:8000` deja de reportar hasta que lo reinstales con la dirección nueva y la CA. En cada servidor vigilado, como root, con el `install.sh` del paso 2:
+
+```bash
+curl -fsSk https://IP_DEL_PANEL:8000/ca.crt -o /tmp/shinji-soc-ca.crt
+```
+
+Compara la huella con la del panel (`sha256sum certs/ca.crt` en el servidor del panel, o **Configuración > Seguridad > HTTPS y certificado**):
+
+```bash
+sha256sum /tmp/shinji-soc-ca.crt
+```
+
+Si coinciden, reinstala conservando la API key:
+
+```bash
+sudo bash -c '. /opt/shinji-soc-agent/.env && bash /tmp/install.sh https://IP_DEL_PANEL:8000 "$SHINJI_SOC_API_KEY" /tmp/shinji-soc-ca.crt'
+```
+
+Los agentes que llegan por Cloudflare Tunnel (`https://panel.tudominio.com`) no cambian: siguen con el certificado público de Cloudflare. El agente del propio servidor del panel lo pasa a HTTPS el instalador del panel.
+
 ## Desinstalar
 
 ### 1. Quita el agente del servidor
@@ -260,7 +293,7 @@ Si solo quieres dejar de vigilarlo por un tiempo, basta con desinstalar el agent
 curl -s -o /dev/null -w "%{http_code}\n" https://panel.tudominio.com/login
 ```
 
-Tiene que mostrar `200`. Sin Cloudflare, prueba con `http://IP_DEL_SERVIDOR:8000/login`.
+Tiene que mostrar `200`. Sin Cloudflare, prueba con `https://IP_DEL_SERVIDOR:8000/login` y agrega `--cacert /opt/shinji-soc-agent/ca.crt` al `curl` (con un panel por `http://`, la dirección `http://`).
 
 **En `journalctl` aparecen errores 401.** La API key no existe en el panel: el servidor se borró del panel, o el panel se instaló de cero. Créalo de nuevo e instala con la API key nueva.
 

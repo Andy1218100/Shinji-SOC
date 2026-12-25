@@ -1,4 +1,3 @@
-import secrets
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -17,7 +16,7 @@ from app.models.user import User
 from app.models.vulnerability import InstalledPackage, VulnerabilityFinding
 from app.schemas.host import (GrantLogAccessRequest, HostCreate, HostCreated, HostDeleteRequest, HostOut,
                               WafModeRequest)
-from app.services import agent_version, auth, geoip
+from app.services import agent_version, auth, geoip, host_keys
 
 router = APIRouter(prefix="/api/v1/hosts", tags=["hosts"])
 
@@ -33,12 +32,13 @@ def _host_out_with_geo(host: Host) -> HostOut:
 
 @router.post("", response_model=HostCreated, dependencies=[Depends(require_admin)])
 async def create_host(payload: HostCreate, db: AsyncSession = Depends(get_db)):
+    api_key, key_hash = host_keys.new_key()
     host = Host(
         name=payload.name,
         hostname=payload.hostname,
         ip_address=payload.ip_address,
         os=payload.os,
-        api_key=secrets.token_hex(24),
+        api_key=key_hash,
     )
     db.add(host)
     await db.commit()
@@ -50,7 +50,7 @@ async def create_host(payload: HostCreate, db: AsyncSession = Depends(get_db)):
         ip_address=host.ip_address,
         os=host.os,
         last_seen=host.last_seen,
-        api_key=host.api_key,
+        api_key=api_key,  # la unica vez que se ve: en la base queda el hash
     )
 
 
@@ -83,7 +83,7 @@ async def delete_host(
     if host is None:
         raise HTTPException(status_code=404, detail="Host no encontrado")
 
-    if not auth.verify_totp(admin.mfa_secret, payload.mfa_code):
+    if not await auth.check_totp(db, admin, payload.mfa_code):
         raise HTTPException(status_code=401, detail="Codigo MFA invalido")
 
     # Orden que respeta las foreign keys: lo que depende de security_events
@@ -127,7 +127,7 @@ async def grant_log_access(
     if host is None:
         raise HTTPException(status_code=404, detail="Host no encontrado")
 
-    if not auth.verify_totp(admin.mfa_secret, payload.mfa_code):
+    if not await auth.check_totp(db, admin, payload.mfa_code):
         raise HTTPException(status_code=401, detail="Codigo MFA invalido")
 
     report = (
@@ -163,7 +163,7 @@ async def set_waf_mode(
     if host is None:
         raise HTTPException(status_code=404, detail="Host no encontrado")
 
-    if not auth.verify_totp(admin.mfa_secret, payload.mfa_code):
+    if not await auth.check_totp(db, admin, payload.mfa_code):
         raise HTTPException(status_code=401, detail="Codigo MFA invalido")
 
     report = (

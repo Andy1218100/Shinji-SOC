@@ -121,7 +121,7 @@ claude mcp add --scope user \
 - `--transport stdio` va entre el último `-e` y el nombre a propósito: si el nombre va justo después de `-e`, Claude Code lo lee como otra variable y rechaza el comando ([documentación de Claude Code](https://code.claude.com/docs/en/mcp)).
 - Todo lo que va después de `--` es el comando que abre el servidor.
 
-Con el panel publicado por Cloudflare Tunnel, el certificado es público y no hace falta nada más. Si el panel usa un certificado propio (una CA que no es pública), agrega `-e SHINJI_SOC_CA_FILE=/ruta/a/ca.crt` con el certificado raíz de esa CA.
+Con el panel publicado por Cloudflare Tunnel, el certificado es público y no hace falta nada más. Si entras al panel por `https://IP:8000`, con el certificado de la instalación, descarga su CA desde `https://IP:8000/ca.crt`, comprueba la huella (Configuración > Seguridad > HTTPS y certificado) y agrega `-e SHINJI_SOC_CA_FILE=/ruta/a/shinji-soc-ca.crt`. Lo mismo con cualquier otra CA que no sea pública.
 
 **Ejemplo completo en Windows** (PowerShell, en una sola línea):
 
@@ -176,13 +176,13 @@ Estos pasos y rutas son los de la [guía oficial de MCP para Claude Desktop](htt
 Es el caso normal: el servidor MCP corre en tu equipo y se conecta al panel por la dirección de `SHINJI_SOC_URL`, esté donde esté. Según cómo llegues al servidor:
 
 - **Panel publicado con Cloudflare Tunnel:** usa tu dominio (`https://panel.tudominio.com`). Si pusiste Cloudflare Access delante del panel, deja fuera de Access la ruta `/api/v1/audit/`, porque el servidor MCP no puede iniciar sesión en Access.
-- **Solo tienes SSH al servidor:** abre un túnel desde tu equipo y usa `SHINJI_SOC_URL=http://localhost:8000`. El tráfico va cifrado dentro de SSH, y funciona aunque el puerto 8000 esté cerrado al exterior (`SERVER_BIND=127.0.0.1`). El túnel tiene que estar abierto mientras uses la auditoría:
+- **Solo tienes SSH al servidor:** abre un túnel desde tu equipo y usa `SHINJI_SOC_URL=https://localhost:8000` con `SHINJI_SOC_CA_FILE` apuntando a la CA de la instalación (con un panel por HTTP, `http://localhost:8000` sin CA). El tráfico va cifrado dentro de SSH, y funciona aunque el puerto 8000 esté cerrado al exterior (`SERVER_BIND=127.0.0.1`). El túnel tiene que estar abierto mientras uses la auditoría:
 
   ```bash
   ssh -N -L 8000:127.0.0.1:8000 usuario@servidor
   ```
 
-- **Claude Code en el propio servidor** (por SSH, dentro de `/opt/shinji-soc`): el servidor MCP lee el token del `.env` y se conecta a `http://localhost:8000` sin configurar nada más.
+- **Claude Code en el propio servidor** (por SSH, dentro de `/opt/shinji-soc`): el servidor MCP lee el token del `.env` y se conecta a `https://localhost:8000` con la CA de `certs/ca.crt` (o a `http://localhost:8000` si el `.env` tiene `SERVER_TLS=false`) sin configurar nada más.
 
 Lo que no funciona es registrarlo como servidor MCP remoto, por URL: `server.py` solo funciona como programa local que Claude abre (stdio). Siempre hace falta una copia de `server.py` en el equipo donde corre Claude.
 

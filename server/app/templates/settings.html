@@ -3,7 +3,7 @@
 {% block content %}
 <div class="page-header">
   <h1>Configuracion</h1>
-  <p>Lo que antes habia que editar a mano en el <code>.env</code>. Se guarda en ese mismo archivo y se aplica sin reiniciar; guardar pide el codigo de tu app de autenticacion.</p>
+  <p>Se guarda en el <code>.env</code> del servidor y se aplica sin reiniciar. Guardar pide el codigo de tu app de autenticacion.</p>
 </div>
 
 <div id="config-wrap"><div class="empty-state"><p>Cargando...</p></div></div>
@@ -20,13 +20,20 @@
   <p class="login-error" id="save-error" role="alert"></p>
 </div>
 
-<script>
+<script nonce="{{ csp_nonce(request) }}">
 function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 
-// Orden de las secciones: lo que se revisa mas seguido primero.
-const GROUP_ORDER = ['Notificaciones', 'Inteligencia artificial', 'Deteccion de intrusos', 'Bloqueo de IPs', 'Escaneos y alertas',
-  'Mapa de ataques (GeoIP)', 'Respaldos', 'Retencion de datos', 'Sesiones y acceso', 'Apariencia'];
+// Categorias del menu y sus secciones, una pantalla por seccion. "Resumen"
+// y "HTTPS y certificado" no tienen ajustes del .env: son de solo lectura.
+const CATEGORIES = [
+  { name: 'General', groups: ['Resumen', 'Notificaciones', 'Inteligencia artificial', 'Apariencia'] },
+  { name: 'Seguridad', groups: ['Deteccion de intrusos', 'Bloqueo de IPs', 'Sesiones y acceso', 'HTTPS y certificado'] },
+  { name: 'Datos y tareas', groups: ['Escaneos y alertas', 'Mapa de ataques (GeoIP)', 'Respaldos', 'Retencion de datos'] },
+];
+const VIRTUAL_GROUPS = ['Resumen', 'HTTPS y certificado'];
 const GROUP_DESC = {
+  'Resumen': 'El estado de lo mas importante. Toca un item para ir a su seccion.',
+  'HTTPS y certificado': 'El certificado con el que el panel sirve HTTPS. Se cambia en el servidor, no desde esta pagina.',
   'Notificaciones': 'Avisos por Telegram, ntfy o correo cuando hay un evento de seguridad o vulnerabilidades para actualizar. Se puede usar uno, varios o ninguno.',
   'Inteligencia artificial': 'La IA resume los eventos, lee los informes de los hosts y recomienda que hacer con cada vulnerabilidad.',
   'Deteccion de intrusos': 'Cuando una misma IP pasa estos umbrales se abre un evento de seguridad.',
@@ -53,7 +60,8 @@ const pending = {};        // key -> nuevo valor
 const fieldErrors = {};    // key -> mensaje (validacion en el navegador)
 let ollamaModels = [];
 let backupState = null;    // respuesta de /config/backups, para el resumen
-let navObserver = null;
+let tlsState = null;       // respuesta de /config/tls
+let currentGroup = 'Resumen';
 
 const slug = g => 's-' + g.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const norm = s => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
@@ -172,7 +180,7 @@ function channelBadge(name) {
 }
 
 function statusItem(label, cls, text, group) {
-  return `<a href="#${slug(group)}"><div class="settings-status-label">${esc(label)}</div>
+  return `<a href="#${slug(group)}" class="settings-status-item"><div class="settings-status-label">${esc(label)}</div>
     <div class="settings-status-value"><span class="status ${cls}"><span class="dot ${cls}"></span>${esc(text)}</span></div></a>`;
 }
 function renderStatus() {
@@ -196,9 +204,70 @@ function renderStatus() {
       config.geoip.configured ? 'Base GeoIP instalada' : 'Sin base GeoIP', 'Mapa de ataques (GeoIP)'),
     statusItem('Auditoria con Claude', secretSet('AUDIT_API_TOKEN') ? 'ok' : 'idle',
       secretSet('AUDIT_API_TOKEN') ? 'Activa' : 'Apagada', 'Inteligencia artificial'),
-    statusItem('Cookies de sesion', byKey.SESSION_COOKIE_SECURE.value ? 'ok' : 'idle',
-      byKey.SESSION_COOKIE_SECURE.value ? 'Solo por HTTPS' : 'Tambien por HTTP', 'Sesiones y acceso'),
+    statusItem('Conexion al panel', tlsBadge()[0], tlsBadge()[1], 'HTTPS y certificado'),
   ].join('');
+}
+
+function tlsBadge() {
+  const t = tlsState;
+  if (!t) return ['idle', 'Leyendo...'];
+  if (!t.enabled) return location.protocol === 'https:' ? ['ok', 'HTTPS por un proxy o tunel'] : ['crit', 'HTTP sin cifrar'];
+  if (!t.cert_present) return ['crit', 'Falta el certificado'];
+  if (t.days_left < 15) return ['crit', `HTTPS: el certificado vence en ${t.days_left} dias`];
+  return ['ok', `HTTPS · vence en ${t.days_left} dias`];
+}
+
+function cmd(text) { return `<pre class="settings-cmd"><code>${esc(text)}</code></pre>`; }
+
+function renderTls() {
+  const el = document.getElementById('tls-panel');
+  if (!el) return;
+  const t = tlsState;
+  if (!t) { el.innerHTML = '<p>Leyendo el certificado...</p>'; return; }
+  const dir = 'cd /opt/shinji-soc   # la carpeta del panel';
+  let state;
+  if (!t.enabled) {
+    const via = location.protocol === 'https:'
+      ? ', pero a esta pagina llegaste por HTTPS de un proxy o tunel (por ejemplo Cloudflare): el tramo hasta tu navegador va cifrado.'
+      : '. Las contrasenas y las cookies viajan sin cifrar por la red.';
+    state = `<p class="settings-callout warn">El panel sirve <strong>HTTP sin cifrar</strong> (<code>SERVER_TLS=false</code>)${via}</p>
+      <h3>Activar HTTPS</h3>
+      <p>En el servidor, borra la linea <code>SERVER_TLS</code> del <code>.env</code> y vuelve a correr el instalador: crea el certificado y pasa el panel a <code>https://</code>. Los agentes instalados con <code>http://</code> hay que reinstalarlos con la direccion nueva (docs/AGENTE.md, "Pasar a HTTPS").</p>
+      ${cmd(`${dir}\nsudo sed -i '/^SERVER_TLS=/d' .env\nsudo bash scripts/install.sh`)}`;
+  } else if (!t.cert_present) {
+    state = `<p class="settings-callout crit">Falta el certificado: crealo en el servidor.</p>${cmd(`${dir}\nsudo bash scripts/tls_cert.sh && sudo docker compose restart server`)}`;
+  } else {
+    state = `
+      <dl class="settings-facts">
+        <dt>Estado</dt><dd><span class="badge ${t.days_left < 15 ? 'crit' : 'ok'}">HTTPS activo</span></dd>
+        <dt>Tipo</dt><dd>${t.local_ca ? 'Firmado por la CA propia de esta instalacion: se renueva solo' : 'Certificado propio (no lo firmo la CA de la instalacion): no se renueva solo'}</dd>
+        <dt>Vale para</dt><dd>${(t.names || []).map(n => `<code>${esc(n)}</code>`).join(' ') || '-'}</dd>
+        <dt>Emitido por</dt><dd>${esc(t.issuer || '-')}</dd>
+        <dt>Vence</dt><dd>${esc(new Date(t.not_after).toLocaleDateString())} (en ${t.days_left} dias)</dd>
+        <dt>Huella SHA-256</dt><dd><code class="settings-fingerprint">${esc(t.fingerprint || '-')}</code></dd>
+      </dl>
+      ${t.ca_sha256 ? `<div class="settings-actions"><a class="btn sm" href="/ca.crt" download>Descargar la CA (ca.crt)</a>
+        <p>Importala en tu equipo para que el navegador no avise. Los agentes la usan para confiar en el panel.</p></div>` : ''}`;
+  }
+  if (!t.enabled) { el.innerHTML = state; return; }
+  el.innerHTML = `${state}
+    <h3>Como cambiarlo</h3>
+    <ol class="settings-steps">
+      <li><strong>Usar tu propio certificado</strong> (de Let's Encrypt, de tu empresa...). Copia el certificado con su cadena y su clave en la carpeta del panel y reinicia. La renovacion automatica no toca un certificado que no firmo la CA de la instalacion.
+        ${cmd(`${dir}\nsudo cp fullchain.pem certs/server/tls.crt\nsudo install -m 600 privkey.pem certs/server/tls.key\nsudo docker compose restart server`)}</li>
+      <li><strong>Agregar un nombre o una IP</strong> (un dominio interno, otra red). Ponlos en <code>TLS_EXTRA_NAMES</code> del <code>.env</code>, separados por coma, y renueva. Las IPs del equipo ya van solas.
+        ${cmd(`${dir}\nsudo bash scripts/tls_cert.sh --renew && sudo docker compose restart server`)}</li>
+      <li><strong>Volver al certificado de la instalacion</strong> despues de usar uno propio: el mismo <code>--renew</code> de arriba.</li>
+      <li><strong>Que el navegador no avise</strong>: importa <code>ca.crt</code> como autoridad de confianza en el equipo desde el que entras (en Windows: doble clic, "Instalar certificado", "Entidades de certificacion raiz de confianza").</li>
+    </ol>
+    <p class="settings-footnote">El certificado de la instalacion se renueva solo, cada vez que corre la actualizacion automatica, cuando faltan menos de 30 dias o el servidor tiene una IP nueva. Detalle en docs/INSTALACION.md, "Certificado HTTPS".</p>`;
+}
+
+async function loadTls() {
+  const res = await fetch('/api/v1/config/tls').catch(() => null);
+  tlsState = res && res.ok ? await res.json() : { enabled: false, cert_present: false, error: true };
+  renderTls();
+  renderStatus();
 }
 
 // --- extras por seccion
@@ -225,6 +294,19 @@ function sectionExtras(g) {
 }
 
 function renderSection(g) {
+  if (g === 'Resumen') return `
+    <section class="panel settings-section" id="${slug(g)}" aria-labelledby="${slug(g)}-h" data-group="${esc(g)}">
+      <h2 id="${slug(g)}-h" tabindex="-1">${esc(g)}</h2>
+      <p class="settings-section-desc">${esc(GROUP_DESC[g])}</p>
+      <div class="settings-status" id="settings-status"></div>
+      <p class="settings-footnote">Solo se cambian editando el <code>.env</code> y recreando los contenedores: ${config.read_only.map(k => `<code>${esc(k)}</code>`).join(', ')}. Son de infraestructura (base de datos, conexion a Ollama, HTTPS): mal puestos dejan la plataforma sin base de datos, sin IA o sin acceso, y no se podrian arreglar desde esta pagina.</p>
+    </section>`;
+  if (g === 'HTTPS y certificado') return `
+    <section class="panel settings-section" id="${slug(g)}" aria-labelledby="${slug(g)}-h" data-group="${esc(g)}">
+      <h2 id="${slug(g)}-h" tabindex="-1">${esc(g)}</h2>
+      <p class="settings-section-desc">${esc(GROUP_DESC[g])}</p>
+      <div id="tls-panel" class="settings-tls"></div>
+    </section>`;
   const fields = config.fields.filter(f => f.group === g);
   const sections = [...new Set(fields.map(f => f.section || ''))];
   const body = sections.length === 1 && !sections[0]
@@ -235,8 +317,8 @@ function renderSection(g) {
         ${fields.filter(f => (f.section || '') === sec).map(fieldRow).join('')}
       </div>`).join('');
   return `
-    <section class="panel settings-section" id="${slug(g)}" aria-labelledby="${slug(g)}-h">
-      <h2 id="${slug(g)}-h">${esc(g)}</h2>
+    <section class="panel settings-section" id="${slug(g)}" aria-labelledby="${slug(g)}-h" data-group="${esc(g)}">
+      <h2 id="${slug(g)}-h" tabindex="-1">${esc(g)}</h2>
       ${GROUP_DESC[g] ? `<p class="settings-section-desc">${esc(GROUP_DESC[g])}</p>` : ''}
       ${body}
       ${sectionExtras(g)}
@@ -249,23 +331,32 @@ function render() {
     wrap.innerHTML = `<section class="panel" style="border:1px solid var(--warn);"><p>El servidor no puede escribir <code>${esc(config.env_file)}</code>. Falta montar el <code>.env</code> en <code>docker-compose.yml</code> (<code>./.env:/config/.env</code>) y recrear el servidor.</p></section>`;
     return;
   }
-  const present = [...new Set(config.fields.map(f => f.group))];
-  const groups = [...GROUP_ORDER.filter(g => present.includes(g)), ...present.filter(g => !GROUP_ORDER.includes(g))];
+  const present = new Set(config.fields.map(f => f.group));
+  const known = CATEGORIES.flatMap(c => c.groups);
+  // Una seccion nueva del servidor que esta pagina todavia no ubica va a "General".
+  const categories = CATEGORIES.map((c, i) => ({
+    name: c.name,
+    groups: [...c.groups.filter(g => present.has(g) || VIRTUAL_GROUPS.includes(g)),
+      ...(i === 0 ? [...present].filter(g => !known.includes(g)) : [])],
+  }));
+  const groups = categories.flatMap(c => c.groups);
+  if (!groups.includes(currentGroup)) currentGroup = 'Resumen';
   const search = document.getElementById('settings-search')?.value || '';
   wrap.innerHTML = `
     <div class="settings-layout">
       <nav class="settings-nav" aria-label="Secciones de la configuracion">
         <label for="settings-search" class="sr-only">Buscar un ajuste</label>
-        <input type="search" id="settings-search" placeholder="Buscar ajuste" value="${esc(search)}" autocomplete="off" />
-        ${groups.map(g => `<a class="settings-nav-link" href="#${slug(g)}" data-nav="${slug(g)}">${esc(g)}<span class="settings-nav-dirty" data-nav-dirty="${esc(g)}" hidden></span></a>`).join('')}
+        <input type="search" id="settings-search" placeholder="Buscar en todas las secciones" value="${esc(search)}" autocomplete="off" />
+        ${categories.map(c => `
+          <div class="settings-nav-group" role="group" aria-labelledby="nav-cat-${slug(c.name)}">
+            <p class="settings-nav-heading" id="nav-cat-${slug(c.name)}">${esc(c.name)}</p>
+            ${c.groups.map(g => `<a class="settings-nav-link" href="#${slug(g)}" data-nav="${slug(g)}">${esc(g)}<span class="settings-nav-dirty" data-nav-dirty="${esc(g)}" hidden></span></a>`).join('')}
+          </div>`).join('')}
       </nav>
       <div class="settings-main">
-        <section class="panel" id="settings-status-panel" aria-label="Estado">
-          <div class="settings-status" id="settings-status"></div>
-        </section>
+        <p class="settings-search-note" id="settings-search-note" aria-live="polite" hidden></p>
         ${groups.map(renderSection).join('')}
         <p class="settings-empty" id="settings-empty" hidden>Ningun ajuste coincide con la busqueda.</p>
-        <p class="settings-footnote">Solo se cambian editando el <code>.env</code> y recreando los contenedores: ${config.read_only.map(k => `<code>${esc(k)}</code>`).join(', ')}. Son de infraestructura (base de datos, conexion a Ollama): mal puestos dejan la plataforma sin base de datos o sin IA y no se podrian arreglar desde esta pagina.</p>
       </div>
     </div>
     <datalist id="ollama-models">${ollamaModels.map(m => `<option value="${esc(m)}">`).join('')}</datalist>`;
@@ -286,10 +377,20 @@ function render() {
   document.getElementById('geoip-btn')?.addEventListener('click', downloadGeoip);
   document.getElementById('notify-test-btn')?.addEventListener('click', notifyTest);
   document.getElementById('settings-search').addEventListener('input', (e) => applySearch(e.target.value));
+  // Volver a tocar la seccion en la que ya se esta no cambia la direccion
+  // (no hay hashchange): igual tiene que salir de la busqueda.
+  wrap.addEventListener('click', (e) => {
+    const a = e.target.closest('a[href^="#s-"]');
+    if (a && a.getAttribute('href') === location.hash) {
+      e.preventDefault();
+      const g = groupFromHash();
+      if (g) showGroup(g, { focus: true });
+    }
+  });
   renderStatus();
+  renderTls();
   applySearch(search);
   updateSaveBar();
-  observeNav();
   loadBackups();
   loadRetention();
 }
@@ -365,42 +466,63 @@ function updateSaveBar() {
   document.querySelectorAll('[data-nav-dirty]').forEach(dot => { dot.hidden = !groups.includes(dot.dataset.navDirty); });
 }
 
-// --- busqueda y navegacion
+// --- secciones (una por pantalla) y busqueda
+// Sin busqueda se ve solo la seccion elegida; con busqueda, las filas que
+// coinciden de todas las secciones, cada una con su titulo.
 function applySearch(raw) {
   const q = norm(raw.trim());
   let any = false;
+  let hits = 0;
   document.querySelectorAll('.settings-section').forEach(sec => {
+    const g = sec.dataset.group;
+    if (!q) {
+      sec.querySelectorAll('.setting-row, .settings-sub').forEach(el => el.classList.remove('is-hidden'));
+      sec.classList.toggle('is-hidden', g !== currentGroup);
+      return;
+    }
     let secHas = false;
     sec.querySelectorAll('.setting-row').forEach(row => {
-      const hit = !q || row.dataset.search.includes(q);
+      const hit = row.dataset.search.includes(q);
       row.classList.toggle('is-hidden', !hit);
+      if (hit) hits++;
       secHas = secHas || hit;
     });
     sec.querySelectorAll('.settings-sub').forEach(sub => sub.classList.toggle('is-hidden', !sub.querySelector('.setting-row:not(.is-hidden)')));
     sec.classList.toggle('is-hidden', !secHas);
-    document.querySelector(`[data-nav="${sec.id}"]`)?.classList.toggle('is-hidden', !secHas);
     any = any || secHas;
   });
-  document.getElementById('settings-status-panel').hidden = !!q;
-  document.getElementById('settings-empty').hidden = any;
+  const note = document.getElementById('settings-search-note');
+  note.hidden = !q;
+  note.textContent = q ? `${hits} ajuste${hits === 1 ? '' : 's'} en todas las secciones. Borra la busqueda para volver a ${currentGroup}.` : '';
+  document.getElementById('settings-empty').hidden = !q || any;
+  document.querySelectorAll('.settings-nav-link').forEach(l => {
+    const on = !q && l.dataset.nav === slug(currentGroup);
+    l.classList.toggle('active', on);
+    if (on) l.setAttribute('aria-current', 'page'); else l.removeAttribute('aria-current');
+  });
 }
 
-function observeNav() {
-  if (navObserver) navObserver.disconnect();
-  const links = document.querySelectorAll('.settings-nav-link');
-  navObserver = new IntersectionObserver((entries) => {
-    entries.forEach(entry => {
-      if (!entry.isIntersecting) return;
-      links.forEach(l => {
-        const on = l.dataset.nav === entry.target.id;
-        l.classList.toggle('active', on);
-        if (on) l.setAttribute('aria-current', 'location'); else l.removeAttribute('aria-current');
-        if (on && window.matchMedia('(max-width: 860px)').matches) l.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-      });
-    });
-  }, { rootMargin: '-15% 0px -75% 0px' });
-  document.querySelectorAll('.settings-section').forEach(s => navObserver.observe(s));
+function groupFromHash() {
+  const id = decodeURIComponent(location.hash.slice(1));
+  const sec = id && document.getElementById(id);
+  return sec && sec.classList.contains('settings-section') ? sec.dataset.group : null;
 }
+
+function showGroup(g, { focus = false } = {}) {
+  currentGroup = g;
+  const search = document.getElementById('settings-search');
+  if (search) search.value = '';
+  applySearch('');
+  window.scrollTo({ top: 0 });
+  if (focus) document.getElementById(`${slug(g)}-h`)?.focus({ preventScroll: true });
+  const link = document.querySelector(`[data-nav="${slug(g)}"]`);
+  if (link && window.matchMedia('(max-width: 860px)').matches) link.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+window.addEventListener('hashchange', () => {
+  const g = groupFromHash();
+  if (g) showGroup(g, { focus: true });
+});
 
 async function load() {
   const res = await fetch('/api/v1/config');
@@ -412,9 +534,23 @@ async function load() {
     if (m.ok) ollamaModels = (await m.json()).models;
   } catch (e) { /* la lista es solo una ayuda */ }
   render();
+  const g = groupFromHash();
+  if (g && g !== currentGroup) showGroup(g);
+  if (!tlsState) loadTls();
 }
 
 // --- guardar
+// Un campo con error puede estar en otra seccion: se va a ella primero.
+function revealField(key) {
+  const f = byKey[key];
+  if (!f) return;
+  if (f.group !== currentGroup && !document.getElementById('settings-search').value) {
+    history.replaceState(null, '', `#${slug(f.group)}`);
+    showGroup(f.group);
+  }
+  document.getElementById(`f-${key}`)?.focus();
+}
+
 function fieldForError(detail) {
   if (/API key de Anthropic/.test(detail) && !detail.includes(':')) return 'ANTHROPIC_API_KEY';
   const f = config.fields.find(x => detail.startsWith(x.label + ':'));
@@ -426,7 +562,7 @@ async function save() {
   const bad = Object.keys(fieldErrors).filter(k => k in pending);
   if (bad.length) {
     errEl.textContent = `Hay ${bad.length === 1 ? 'un valor' : bad.length + ' valores'} para corregir.`;
-    document.getElementById(`f-${bad[0]}`)?.focus();
+    revealField(bad[0]);
     return;
   }
   const mfa = document.getElementById('save-mfa');
@@ -447,7 +583,7 @@ async function save() {
     if (key) {
       const msg = detail.includes(':') ? detail.split(':').slice(1).join(':').trim() : detail;
       setFieldError(key, msg.charAt(0).toUpperCase() + msg.slice(1) + (/[.!]$/.test(msg) ? '' : '.'));
-      document.getElementById(`f-${key}`)?.focus();
+      revealField(key);
       errEl.textContent = `No se guardo: revisa "${displayLabel(byKey[key])}".`;
     } else {
       errEl.textContent = detail;

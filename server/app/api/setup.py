@@ -1,6 +1,6 @@
 import re
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -56,7 +56,7 @@ async def setup_begin(payload: SetupBegin, db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/finish")
-async def setup_finish(payload: SetupFinish, response: Response, db: AsyncSession = Depends(get_db)):
+async def setup_finish(payload: SetupFinish, request: Request, response: Response, db: AsyncSession = Depends(get_db)):
     await _require_no_users(db)
     data = first_run.read_pending(payload.pending_token)
     if not data:
@@ -77,5 +77,5 @@ async def setup_finish(payload: SetupFinish, response: Response, db: AsyncSessio
     await db.commit()
     await db.refresh(user)
     first_run.consume_code()
-    _set_session_cookie(response, user)
+    _set_session_cookie(request, response, user)
     return {"status": "ok", "recovery_codes": codes}

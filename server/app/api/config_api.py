@@ -2,10 +2,12 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import require_superadmin
+from app.core.db import get_db
 from app.models.user import User
-from app.services import app_settings, auth, backups, notify, retention
+from app.services import app_settings, auth, backups, notify, retention, tls_info
 
 router = APIRouter(prefix="/api/v1/config", tags=["config"])
 logger = logging.getLogger("config")
@@ -20,8 +22,8 @@ class MfaOnly(BaseModel):
     mfa_code: str = Field(min_length=6, max_length=8)
 
 
-def _check_mfa(admin: User, code: str) -> None:
-    if not auth.verify_totp(admin.mfa_secret, code):
+async def _check_mfa(db: AsyncSession, admin: User, code: str) -> None:
+    if not await auth.check_totp(db, admin, code):
         raise HTTPException(status_code=401, detail="Codigo MFA invalido")
 
 
@@ -38,9 +40,17 @@ async def get_config():
     return app_settings.public_view()
 
 
+@router.get("/tls", dependencies=[Depends(require_superadmin)])
+async def get_tls():
+    """Certificado HTTPS del panel: solo lectura, se cambia en el servidor
+    (docs/INSTALACION.md, "Certificado HTTPS")."""
+    return tls_info.info()
+
+
 @router.put("")
-async def put_config(payload: ConfigUpdate, admin: User = Depends(require_superadmin)):
-    _check_mfa(admin, payload.mfa_code)
+async def put_config(payload: ConfigUpdate, admin: User = Depends(require_superadmin),
+                     db: AsyncSession = Depends(get_db)):
+    await _check_mfa(db, admin, payload.mfa_code)
     _check_env_file()
     try:
         changed = app_settings.update(payload.values)
@@ -52,8 +62,9 @@ async def put_config(payload: ConfigUpdate, admin: User = Depends(require_supera
 
 
 @router.post("/generate/{key}")
-async def generate_secret(key: str, payload: MfaOnly, admin: User = Depends(require_superadmin)):
-    _check_mfa(admin, payload.mfa_code)
+async def generate_secret(key: str, payload: MfaOnly, admin: User = Depends(require_superadmin),
+                          db: AsyncSession = Depends(get_db)):
+    await _check_mfa(db, admin, payload.mfa_code)
     _check_env_file()
     try:
         app_settings.generate(key)

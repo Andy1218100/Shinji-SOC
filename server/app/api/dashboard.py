@@ -15,7 +15,7 @@ from app.models.host import Host, HostOutage
 from app.models.metric import Metric
 from app.models.user import User
 from app.core.config import settings
-from app.services import availability, geoip
+from app.services import availability, geoip, tls_info
 
 router = APIRouter(tags=["dashboard"])
 templates = Jinja2Templates(directory="app/templates")
@@ -42,6 +42,16 @@ def ui_theme() -> str:
 
 
 templates.env.globals["ui_theme"] = ui_theme
+
+
+def csp_nonce(request) -> str:
+    """Nonce de la Content-Security-Policy de esta respuesta (lo pone
+    core/security.SecurityMiddleware). Cada <script> de las plantillas lo
+    lleva; sin el, el navegador no lo ejecuta."""
+    return getattr(getattr(request, "state", None), "csp_nonce", "") or ""
+
+
+templates.env.globals["csp_nonce"] = csp_nonce
 
 
 def host_status(metric: Metric | None) -> str:
@@ -93,9 +103,18 @@ async def index(request: Request, db: AsyncSession = Depends(get_db), user: User
         )).scalars().all()
     ]
 
+    # HTTPS con la CA propia: el comando del agente descarga /ca.crt y lo
+    # compara con este hash antes de confiar en el.
+    agent_ca = None
+    if user.is_admin and settings.server_tls:
+        tls = tls_info.info()
+        if tls.get("local_ca") and tls.get("ca_sha256"):
+            agent_ca = {"sha256": tls["ca_sha256"], "names": [n.lower() for n in tls.get("names", [])]}
+
     return templates.TemplateResponse(
         request, "index.html",
         {
+            "agent_ca": agent_ca,
             "hosts": hosts,
             "latest": latest_by_host,
             "status_by_host": status_by_host,

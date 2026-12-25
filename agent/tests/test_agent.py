@@ -82,6 +82,21 @@ class AuthWatchTests(unittest.TestCase):
             auth_watch._read_journal(state)
         self.assertIn("--after-cursor", run.call_args.args[0])
 
+    def test_first_read_starts_at_agent_start(self):
+        # Sin cursor todavia: siempre desde el mismo momento (el primer
+        # arranque), no "el ultimo minuto", que es la propia instalacion.
+        empty = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+        state = {}
+        with mock.patch.object(auth_watch.subprocess, "run", return_value=empty) as run:
+            auth_watch._read_journal(state)
+            first = run.call_args.args[0]
+            auth_watch._read_journal(state)
+            second = run.call_args.args[0]
+        since = first[first.index("--since") + 1]
+        self.assertNotEqual(since, "-1min")
+        self.assertEqual(since, state["journal_since"])
+        self.assertEqual(second[second.index("--since") + 1], since)
+
 
 class SystemEventTests(unittest.TestCase):
     """Lineas reales de auth.log de Debian 13 (sudo 1.9.16, shadow, util-linux)."""

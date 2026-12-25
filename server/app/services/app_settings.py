@@ -204,7 +204,7 @@ CATALOG: tuple[Field, ...] = (
 BY_KEY = {f.key: f for f in CATALOG}
 # Se generan con un boton, no se escriben a mano.
 GENERATED = {"AUDIT_API_TOKEN": 32, "SESSION_SECRET_KEY": 48}
-READ_ONLY_KEYS = ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB", "DATABASE_URL", "OLLAMA_HOST")
+READ_ONLY_KEYS = ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB", "DATABASE_URL", "OLLAMA_HOST", "SERVER_TLS")
 
 _LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
 _SAFE_VALUE = re.compile(r"^[A-Za-z0-9_\-.:/@+=,]*$")

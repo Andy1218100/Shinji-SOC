@@ -1,16 +1,19 @@
 import asyncio
 import logging
+import os
 from contextlib import asynccontextmanager
 from urllib.parse import quote
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app.api import account, ai, alerts, audit, auth, config_api, setup, commands, dashboard, hosts, logs, metrics, security, users, vulnerabilities
 from app.api.deps import Forbidden, NotAuthenticated
+from app.core.config import settings
 from app.core.db import Base, SessionLocal, engine, ensure_columns, ensure_hypertables
-from app.services import allowlist, app_settings, first_run, netlists, retention
+from app.core.security import SecurityMiddleware
+from app.services import allowlist, app_settings, first_run, host_keys, netlists, retention
 from app.services.alerting import run_forever as alerting_run_forever
 from app.services.system_report import run_forever as system_report_run_forever
 from app.services.vuln_scan import run_forever as vuln_scan_run_forever
@@ -26,6 +29,7 @@ async def _connect_with_retry(max_attempts: int = 10, delay_seconds: float = 2.0
                 await ensure_columns(conn)
                 await ensure_hypertables(conn)
                 await retention.ensure_metrics_compression(conn)
+                await host_keys.hash_plaintext_keys(conn)
             return
         except Exception as exc:
             if attempt == max_attempts:
@@ -57,8 +61,22 @@ async def lifespan(app: FastAPI):
         task.cancel()
 
 
-app = FastAPI(title="Shinji SOC", lifespan=lifespan)
+# Sin /docs, /redoc ni /openapi.json: describian toda la API a cualquiera
+# que abriera el panel, sin iniciar sesion.
+app = FastAPI(title="Shinji SOC", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app.add_middleware(SecurityMiddleware)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
+
+
+@app.get("/ca.crt", include_in_schema=False)
+async def ca_certificate():
+    """CA del certificado HTTPS propio (scripts/tls_cert.sh), para que los
+    agentes y los navegadores confien en el panel. Es publica: no sirve para
+    nada sin la clave, que no sale del servidor."""
+    if not os.path.isfile(settings.tls_ca_file):
+        return Response(status_code=404)
+    return FileResponse(settings.tls_ca_file, media_type="application/x-x509-ca-cert",
+                        filename="shinji-soc-ca.crt")
 
 
 @app.exception_handler(NotAuthenticated)

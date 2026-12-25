@@ -4,15 +4,20 @@ Ningun secreto se guarda en texto plano; las contrasenas temporales que
 genera el sistema se muestran una sola vez al admin que crea la cuenta.
 """
 
+import hmac
 import re
 import secrets
+import time
 
 import pyotp
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
+from sqlalchemy import or_, update
+
 from app.core.config import settings
+from app.models.user import User
 
 _hasher = PasswordHasher()
 
@@ -54,7 +59,51 @@ def totp_uri(username: str, secret: str) -> str:
 
 
 def verify_totp(secret: str, code: str) -> bool:
-    return pyotp.TOTP(secret).verify(code, valid_window=1)
+    """Solo para una clave que todavia no es de ninguna cuenta (primer
+    super admin, telefono nuevo). Para la clave de una cuenta: check_totp."""
+    return totp_step(secret, code) is not None
+
+
+def totp_step(secret: str, code: str, now: float | None = None) -> int | None:
+    """Paso de 30 s al que corresponde el codigo (se acepta uno antes y uno
+    despues, por la hora del telefono), o None si no corresponde a ninguno."""
+    code = (code or "").strip().replace(" ", "")
+    if not code.isdigit():
+        return None
+    totp = pyotp.TOTP(secret)
+    t = int(time.time() if now is None else now)
+    base = t // totp.interval  # lo mismo que TOTP.timecode
+    for offset in (0, -1, 1):
+        if hmac.compare_digest(totp.generate_otp(base + offset), code):
+            return base + offset
+    return None
+
+
+async def check_totp(db, user: User, code: str) -> bool:
+    """Codigo de la app de una cuenta, de un solo uso: un codigo ya aceptado
+    (o uno anterior a el) se rechaza. La marca se guarda con un UPDATE
+    condicional, asi dos peticiones a la vez con el mismo codigo no pasan
+    las dos."""
+    step = totp_step(user.mfa_secret, code)
+    if step is None:
+        return False
+    result = await db.execute(
+        update(User)
+        .where(User.id == user.id, or_(User.mfa_last_step.is_(None), User.mfa_last_step < step))
+        .values(mfa_last_step=step)
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount != 1:
+        return False
+    user.mfa_last_step = step
+    await db.commit()
+    return True
+
+
+def close_sessions(user: User) -> None:
+    """Invalida todas las cookies de sesion de la cuenta (hay que hacer
+    commit). Para seguir con la sesion actual, emitir una cookie nueva."""
+    user.session_epoch = (user.session_epoch or 0) + 1
 
 
 def generate_recovery_codes(count: int = RECOVERY_CODE_COUNT) -> list[str]:
@@ -80,8 +129,8 @@ def _serializer(salt: str) -> URLSafeTimedSerializer:
     return URLSafeTimedSerializer(settings.session_secret_key, salt=salt)
 
 
-def issue_session_token(user_id: str, role: str) -> str:
-    return _serializer("session").dumps({"user_id": user_id, "role": role})
+def issue_session_token(user_id: str, role: str, epoch: int = 0) -> str:
+    return _serializer("session").dumps({"user_id": user_id, "role": role, "e": epoch})
 
 
 def read_session_token(token: str) -> dict | None:

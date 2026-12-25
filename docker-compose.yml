@@ -58,11 +58,16 @@ services:
       ollama:
         condition: service_started
     ports:
-      # HTTP sin cifrar. El acceso desde afuera va por el tunel de
-      # Cloudflare (cloudflared, abajo), que entra por la red interna de
-      # Docker: con SERVER_BIND=127.0.0.1 en el .env este puerto queda solo
-      # para este equipo.
+      # HTTPS con SERVER_TLS=true (lo deja asi el instalador, con el
+      # certificado de scripts/tls_cert.sh); HTTP sin cifrar si no. Con
+      # SERVER_BIND=127.0.0.1 en el .env queda solo para este equipo (por
+      # ejemplo cuando se entra solo por el tunel de Cloudflare, abajo).
       - "${SERVER_BIND:-0.0.0.0}:8000:8000"
+    # Sin privilegios de mas: el panel no necesita ninguna capacidad de root
+    # (sus archivos son de root y el puerto es alto) ni ganar otras al
+    # ejecutar un programa.
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     volumes:
       # El codigo va dentro de la imagen (modo produccion). Para desarrollo,
       # con el codigo montado y recarga al editar: docker-compose.dev.yml.
@@ -75,13 +80,17 @@ services:
       - ./agent:/agent-dist:ro
       # Lectura del estado de los respaldos y pedido de "Respaldar ahora".
       - ./backups:/backups
+      # Certificado HTTPS (scripts/tls_cert.sh). Solo esta carpeta: la clave
+      # de la CA queda fuera del contenedor, en certs/ca.key.
+      - ./certs/server:/certs:ro
 
   cloudflared:
     # Tunel de Cloudflare: publica el panel en tu dominio con HTTPS, sin
     # abrir puertos. Opcional: se activa con COMPOSE_PROFILES=cloudflare y
     # CLOUDFLARE_TUNNEL_TOKEN en el .env (ver docs/INSTALACION.md). En el
     # panel de Cloudflare, el servicio del hostname publico es
-    # http://server:8000.
+    # https://server:8000 con "No TLS Verify" (o http://server:8000 si el
+    # panel tiene SERVER_TLS=false).
     # Version fija, como las demas imagenes; "--no-autoupdate" porque la
     # actualiza Compose, no cloudflared.
     image: cloudflare/cloudflared:2026.10.7

@@ -22,8 +22,9 @@ Shinji SOC watches Linux servers (Debian, Ubuntu, Proxmox VE) from a web panel t
 - **SIEM:** collects events from web logs, the WAF, the systemd journal (`sudo`, `su`, new accounts, privileged groups, failed services), connections and metrics; normalizes them and correlates across sources (for example, an SSH login from an IP that attacked the web earlier, or a privileged account created right after a suspicious login).
 - **Reports:** event lists as CSV or PDF, filtered by date, severity, host and status, with each server's availability; and a PDF report per incident with evidence, analysis, who responded and a timeline. See the [testing guide](docs/PRUEBAS.md) (Spanish).
 - **Notifications:** Telegram, ntfy or email.
-- **Accounts with mandatory MFA (TOTP):** second factor with an authenticator app (6-digit TOTP codes, RFC 6238); super admin, admin and read-only roles; single-use recovery codes.
-- **Operations:** HTTPS publishing through Cloudflare Tunnel (no open ports), automatic updates from GitHub for the panel and the agents (agents follow the panel's version), automatic backups, data retention and configuration from the panel itself, with an optional Evangelion-inspired visual theme.
+- **Accounts with mandatory MFA (TOTP):** second factor with an authenticator app (6-digit TOTP codes, RFC 6238, each usable once); super admin, admin and read-only roles; single-use recovery codes.
+- **Secure from installation:** HTTPS from the first start with a CA of its own and automatic renewal; Content-Security-Policy with nonces, CSRF protection, HSTS, per-IP login throttling, logout on every device and hashed agent API keys ([details](docs/REFERENCIA.md#protecciones-del-panel-web), Spanish).
+- **Operations:** the panel's own server is monitored from installation; publishing through Cloudflare Tunnel (no open ports), automatic updates from GitHub for the panel and the agents (agents follow the panel's version), automatic backups, data retention and configuration from the panel itself, with an optional Evangelion-inspired visual theme.
 
 ## Requirements
 
@@ -41,9 +42,9 @@ git clone https://github.com/Andy1218100/Shinji-SOC.git /opt/shinji-soc
 bash /opt/shinji-soc/scripts/install.sh
 ```
 
-The installer (in Spanish) installs what is missing (Docker Engine and Docker Compose v2) and removes what conflicts with Docker, such as `podman-docker` or Compose v1, showing first what it will remove. It checks the requirements, asks for the database password (Enter generates a random one) and generates the session key. Then it starts the panel, downloads the AI model, offers automatic updates and prints the installation code. Everything else is configured later in the panel. Details in [Instalar el servidor](docs/INSTALACION.md#3-instalar-el-servidor).
+The installer (in Spanish) installs what is missing (Docker Engine and Docker Compose v2) and removes what conflicts with Docker, such as `podman-docker` or Compose v1, showing first what it will remove. It checks the requirements, asks for the database password (Enter generates a random one) and generates the session key. Then it creates the HTTPS certificate, starts the panel, downloads the AI model, installs the agent on the same server so it monitors itself, offers automatic updates and prints the installation code and the certificate fingerprint. Everything else is configured later in the panel. Details in [Instalar el servidor](docs/INSTALACION.md#3-instalar-el-servidor).
 
-Open `http://SERVER_IP:8000`, enter the installation code, create the super admin account and enable MFA with your phone. Then add your servers from **Monitoreo > + Nuevo host**: the panel shows the exact command to run `agent/install.sh` on each server.
+Open `https://SERVER_IP:8000` (the browser warns about the certificate until you import the installation's CA: [how](docs/INSTALACION.md#7-certificado-https), Spanish), enter the installation code, create the super admin account and enable MFA with your phone. Then add your servers from **Monitoreo > + Nuevo host**: the panel shows the exact command to run `agent/install.sh` on each server.
 
 ### Agent: install and uninstall
 
@@ -54,7 +55,7 @@ curl -fsSL https://raw.githubusercontent.com/Andy1218100/Shinji-SOC/main/agent/i
 sudo bash /tmp/install.sh https://panel.yourdomain.com THE_API_KEY
 ```
 
-Without Cloudflare Tunnel, use `http://SERVER_IP:8000`. To remove the agent and everything it installed (service, user, sudoers, fail2ban jail, read permissions granted from the panel):
+Without Cloudflare Tunnel, copy the command the panel shows: it downloads the installation's CA, checks its fingerprint and installs the agent with it. To remove the agent and everything it installed (service, user, sudoers, fail2ban jail, read permissions granted from the panel):
 
 ```bash
 sudo shinji-soc-uninstall --dry-run   # shows what it would do

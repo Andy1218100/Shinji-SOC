@@ -20,8 +20,9 @@ Shinji SOC vigila servidores Linux (Debian, Ubuntu, Proxmox VE) desde un panel w
 - **IA local:** Ollama (`qwen2.5:3b`) explica eventos, alertas y vulnerabilidades en lenguaje simple, sin GPU ni servicios externos. Claude es opcional.
 - **Auditoría con Claude (MCP):** un servidor MCP permite que Claude Code o Claude Desktop revisen y corrijan los textos de la IA local con tu plan de Claude (sin API key de Anthropic) y con datos minimizados. Ver la [guía del servidor MCP](docs/MCP.md).
 - **Notificaciones:** Telegram, ntfy o correo.
-- **Cuentas con MFA obligatorio (TOTP):** segundo factor con una app de autenticación (códigos TOTP de 6 dígitos, RFC 6238); roles super admin, admin y solo lectura; códigos de respaldo de un solo uso.
-- **Operación:** publicación por HTTPS con Cloudflare Tunnel (sin abrir puertos), actualización automática desde GitHub del panel y de los agentes (que siguen la versión del panel), respaldos automáticos, retención de datos y configuración desde el propio panel, con un tema visual opcional inspirado en Evangelion.
+- **Cuentas con MFA obligatorio (TOTP):** segundo factor con una app de autenticación (códigos TOTP de 6 dígitos, RFC 6238, cada uno de un solo uso); roles super admin, admin y solo lectura; códigos de respaldo de un solo uso.
+- **Seguro desde la instalación:** HTTPS con una CA propia de la instalación desde el primer arranque, con renovación automática; Content-Security-Policy con nonce, protección contra CSRF, HSTS, límite de intentos por IP, cerrar sesión en todos los dispositivos y API keys guardadas con hash ([detalle](docs/REFERENCIA.md#protecciones-del-panel-web)).
+- **Operación:** el servidor del panel se vigila a sí mismo desde la instalación; publicación con Cloudflare Tunnel (sin abrir puertos), actualización automática desde GitHub del panel y de los agentes (que siguen la versión del panel), respaldos automáticos, retención de datos y configuración desde el propio panel, con un tema visual opcional inspirado en Evangelion.
 
 ## Requisitos
 
@@ -39,9 +40,9 @@ git clone https://github.com/Andy1218100/Shinji-SOC.git /opt/shinji-soc
 bash /opt/shinji-soc/scripts/install.sh
 ```
 
-El instalador instala lo que falta (Docker Engine y Docker Compose v2) y quita lo que choca con Docker, como `podman-docker` o el Compose v1, mostrando antes lo que va a quitar. Comprueba los requisitos, pide la contraseña de la base de datos (Enter genera una al azar) y genera la clave de las sesiones. Después levanta el panel, descarga el modelo de IA, ofrece la actualización automática y muestra el código de instalación. Lo demás se configura después en el panel. Detalle en [Instalar el servidor](docs/INSTALACION.md#3-instalar-el-servidor).
+El instalador instala lo que falta (Docker Engine y Docker Compose v2) y quita lo que choca con Docker, como `podman-docker` o el Compose v1, mostrando antes lo que va a quitar. Comprueba los requisitos, pide la contraseña de la base de datos (Enter genera una al azar) y genera la clave de las sesiones. Crea el certificado HTTPS, levanta el panel, descarga el modelo de IA, instala el agente en el mismo servidor para que se vigile a sí mismo, ofrece la actualización automática y muestra el código de instalación y la huella del certificado. Lo demás se configura después en el panel. Detalle en [Instalar el servidor](docs/INSTALACION.md#3-instalar-el-servidor).
 
-Abre `http://IP_DEL_SERVIDOR:8000`, escribe el código de instalación, crea la cuenta super admin y activa el MFA con tu teléfono. Después agrega tus servidores desde **Monitoreo > + Nuevo host**: el panel muestra el comando exacto para correr `agent/install.sh` en cada uno.
+Abre `https://IP_DEL_SERVIDOR:8000` (el navegador avisa del certificado hasta que importes la CA de la instalación: [cómo](docs/INSTALACION.md#7-certificado-https)), escribe el código de instalación, crea la cuenta super admin y activa el MFA con tu teléfono. Después agrega tus servidores desde **Monitoreo > + Nuevo host**: el panel muestra el comando exacto para correr `agent/install.sh` en cada uno.
 
 Para publicarlo en tu dominio con HTTPS, crea un túnel en Cloudflare y pon su token en el `.env` (`COMPOSE_PROFILES=cloudflare` y `CLOUDFLARE_TUNNEL_TOKEN`). Si no activaste la actualización automática al instalar: `sudo bash scripts/install_auto_update.sh`. Si ya lo tenías instalado en otra carpeta, `sudo bash scripts/move_to_opt.sh` lo mueve a `/opt/shinji-soc` sin perder la base. El paso a paso completo, con los agentes y la solución de problemas, está en el [manual de instalación](docs/INSTALACION.md).
 
@@ -54,7 +55,7 @@ curl -fsSL https://raw.githubusercontent.com/Andy1218100/Shinji-SOC/main/agent/i
 sudo bash /tmp/install.sh https://panel.tudominio.com LA_API_KEY
 ```
 
-Sin Cloudflare Tunnel, usa `http://IP_DEL_SERVIDOR:8000`. El agente se actualiza solo cada hora hasta la versión que tenga el panel ([actualización automática](docs/AGENTE.md#actualización-automática)); `sudo shinji-soc-agent-update --estado` muestra su versión. Para quitar el agente y todo lo que instaló (servicio, usuario, sudoers, jail de fail2ban y los permisos de lectura dados desde el panel):
+Sin Cloudflare Tunnel, copia el comando que muestra el panel: descarga la CA de la instalación, comprueba su huella e instala el agente con ella. El agente se actualiza solo cada hora hasta la versión que tenga el panel ([actualización automática](docs/AGENTE.md#actualización-automática)); `sudo shinji-soc-agent-update --estado` muestra su versión. Para quitar el agente y todo lo que instaló (servicio, usuario, sudoers, jail de fail2ban y los permisos de lectura dados desde el panel):
 
 ```bash
 sudo shinji-soc-uninstall --dry-run   # muestra lo que haría

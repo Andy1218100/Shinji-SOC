@@ -12,7 +12,6 @@
   {% endif %}
   <link rel="stylesheet" href="/static/css/app.css?v={{ css_version }}" />
   {% if ui_theme() == 'evangelion' %}<link rel="stylesheet" href="/static/css/theme-evangelion.css?v={{ theme_css_version }}" />{% endif %}
-  <script src="https://unpkg.com/htmx.org@2.0.3"></script>
 </head>
 <body>
   <div class="shell">
@@ -65,6 +64,6 @@
     </aside>
     <main class="content" data-page="{{ active_nav }}">{% block content %}{% endblock %}</main>
   </div>
-  <script src="/static/js/app.js?v={{ js_version }}"></script>
+  <script nonce="{{ csp_nonce(request) }}" src="/static/js/app.js?v={{ js_version }}"></script>
 </body>
 </html>

@@ -47,6 +47,8 @@ async def ensure_columns(conn: AsyncConnection) -> None:
         "ALTER TABLE blocked_ips ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ",
         "ALTER TABLE blocked_ips ADD COLUMN IF NOT EXISTS auto BOOLEAN NOT NULL DEFAULT FALSE",
         "ALTER TABLE blocked_ips ADD COLUMN IF NOT EXISTS decided_by VARCHAR(64)",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS mfa_last_step BIGINT",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS session_epoch INTEGER NOT NULL DEFAULT 0",
     ):
         await conn.execute(text(stmt))
 

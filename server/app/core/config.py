@@ -45,6 +45,15 @@ class Settings(BaseSettings):
     # desarrollo local por HTTP; activalo en produccion detras de HTTPS.
     session_cookie_secure: bool = False
 
+    # HTTPS propio del panel (app/serve.py). Lo activa el instalador con un
+    # certificado de scripts/tls_cert.sh; los archivos los monta compose
+    # desde certs/server. Con false el panel sirve HTTP (instalaciones de
+    # antes, o detras de un proxy que ya pone el HTTPS).
+    server_tls: bool = False
+    tls_cert_file: str = "/certs/tls.crt"
+    tls_key_file: str = "/certs/tls.key"
+    tls_ca_file: str = "/certs/ca.crt"
+
     login_max_attempts: int = 5
     login_lockout_seconds: int = 300
 

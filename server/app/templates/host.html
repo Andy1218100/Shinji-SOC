@@ -118,8 +118,8 @@
   <p id="ai-answer" style="color: var(--text-primary); margin-top: var(--space-3);"></p>
 </section>
 
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
-<script>
+<script nonce="{{ csp_nonce(request) }}" src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<script nonce="{{ csp_nonce(request) }}">
 const RANGE_SECONDS = {
   "1m": 60, "5m": 300, "15m": 900, "30m": 1800,
   "1h": 3600, "3h": 10800, "6h": 21600, "12h": 43200,

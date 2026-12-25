@@ -5,9 +5,13 @@
 #   2. comprueba el resultado con scripts/check_requirements.sh;
 #   3. crea el .env: pregunta la contrasena de la base de datos y genera la
 #      clave de las sesiones (lo demas se cambia despues en Configuracion);
-#   4. levanta los contenedores, descarga el modelo de IA y, si quieres,
+#   4. crea el certificado HTTPS del panel (una CA propia de esta
+#      instalacion; scripts/tls_cert.sh): el panel queda en https://IP:8000;
+#   5. levanta los contenedores, descarga el modelo de IA y, si quieres,
 #      activa la actualizacion automatica;
-#   5. muestra la direccion del panel y el codigo para crear la cuenta admin.
+#   6. instala el agente en este mismo equipo, para que el panel vigile
+#      tambien el servidor donde corre;
+#   7. muestra la direccion del panel y el codigo para crear la cuenta admin.
 #
 #   sudo bash scripts/install.sh              desde /opt/shinji-soc ya clonado
 #   sudo bash install.sh                      suelto: clona en /opt/shinji-soc
@@ -19,6 +23,8 @@
 #   --no-model   no descarga el modelo de IA (por ejemplo, si vas a usar
 #                Claude); se baja despues con
 #                docker compose exec ollama ollama pull qwen2.5:3b
+#   --no-agent   no instala el agente en este equipo (el panel no se
+#                vigila a si mismo)
 #
 # Se puede volver a correr: lo que ya esta hecho lo salta, y un .env que ya
 # existe no se toca.
@@ -29,14 +35,26 @@ REPO_URL=https://github.com/Andy1218100/Shinji-SOC.git
 CONFLICTS="docker.io docker-compose docker-compose-v2 docker-doc docker-buildx podman-docker containerd runc"
 DOCKER_PKGS="docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin"
 GUIDE="docs/INSTALACION.md"
+# Comprobacion de que el panel responde, desde dentro de su contenedor:
+# primero por HTTPS (SERVER_TLS=true) y si no por HTTP. Sin verificar el
+# certificado: es el contenedor hablando consigo mismo.
+PANEL_CHECK="import ssl, sys, urllib.request as u
+c = ssl._create_unverified_context()
+def ok(s):
+    try: return u.urlopen(s + '://127.0.0.1:8000/login', timeout=5, context=c).status == 200
+    except Exception: return False
+sys.exit(0 if ok('https') or ok('http') else 1)"
 
 ASSUME_YES=0
 PULL_MODEL=1
+INSTALL_AGENT=1
+AGENT_DIR=/opt/shinji-soc-agent
 for arg in "$@"; do
   case "$arg" in
     --yes) ASSUME_YES=1 ;;
     --no-model) PULL_MODEL=0 ;;
-    -h|--help) sed -n '2,25p' "${BASH_SOURCE[0]:-$0}" 2>/dev/null || true; exit 0 ;;
+    --no-agent) INSTALL_AGENT=0 ;;
+    -h|--help) sed -n '2,32p' "${BASH_SOURCE[0]:-$0}" 2>/dev/null || true; exit 0 ;;
     *) echo "Opcion desconocida: $arg (usa --help)" >&2; exit 2 ;;
   esac
 done
@@ -271,8 +289,16 @@ if [ -f .env ]; then
   info ".env ya existe: no se cambia lo que tiene"
 else
   cp .env.example .env
-  chmod 600 .env
 fi
+# Tiene contrasenas: solo root. Y el panel corre sin capacidades de Linux
+# (cap_drop: ALL): su root no podria escribir un .env, respaldos o datos de
+# otro dueno (un repo clonado por otro usuario).
+for path in .env backups server/data; do
+  if [ -e "$path" ] && [ -n "$(find "$path" ! -user 0 -print -quit 2>/dev/null)" ]; then
+    chown -R root:root "$path"
+  fi
+done
+chmod 600 .env
 project=$(docker compose config 2>/dev/null | sed -n '1s/^name: //p' || true)
 [ -n "$project" ] || die "docker compose no lee docker-compose.yml en $REPO (prueba: docker compose config)"
 db_volume="${project}_db_data"
@@ -304,15 +330,56 @@ if [ -z "$secret" ] || [ "$secret" = change-me-session-secret ]; then
 fi
 info "lo demas (Cloudflare, notificaciones, mapa, IA con Claude...) se configura despues en el panel, en Configuracion"
 
+# ---------------------------------------------------------------- HTTPS
+step "HTTPS del panel"
+tls=$(env_get SERVER_TLS)
+tls_enabled_now=0
+if [ -z "$tls" ]; then
+  # .env de una instalacion de antes de HTTPS: el panel sigue en HTTP hasta
+  # que se active. Los agentes que ya estan instalados hablan con
+  # http://...:8000 y dejarian de conectar hasta reinstalarlos.
+  hosts=$(docker compose exec -T server python -m app.cli hosts 2>/dev/null | tail -n1 || true)
+  echo "    Este panel funciona por HTTP sin cifrar. Se puede pasar a HTTPS con un certificado propio."
+  default=S
+  if [[ "$hosts" =~ ^[0-9]+$ ]] && [ "$hosts" -gt 0 ]; then
+    echo "    Ojo: tiene $hosts host(s) con agente. Esos agentes usan http:// y dejan de conectar hasta"
+    echo "    reinstalarlos con la direccion https y la CA del panel (docs/AGENTE.md, \"Pasar a HTTPS\")."
+    default=N
+  fi
+  if [ "$ASSUME_YES" -eq 0 ] && confirm "Activar HTTPS ahora?" "$default"; then
+    env_set SERVER_TLS true
+    tls=true
+    tls_enabled_now=1
+  else
+    env_set SERVER_TLS false
+    tls=false
+    info "sigue por HTTP. Para activarlo despues: vuelve a correr este instalador y borra antes la linea SERVER_TLS del .env"
+  fi
+fi
+if [ "${tls,,}" = true ]; then
+  bash scripts/tls_cert.sh | sed 's/^/    /' || die "no se pudo crear el certificado HTTPS (scripts/tls_cert.sh)"
+  if [ "$tls_enabled_now" -eq 1 ] && [[ "$(env_get COMPOSE_PROFILES)" == *cloudflare* ]]; then
+    echo "    Tunel de Cloudflare: en su panel, cambia el servicio del hostname publico a"
+    echo "    https://server:8000 y activa \"No TLS Verify\" (TLS, en la configuracion de la ruta)."
+  fi
+else
+  info "HTTPS desactivado (SERVER_TLS=false): el panel usa HTTP"
+fi
+scheme=http
+[ "${tls,,}" = true ] && scheme=https
+
 # ---------------------------------------------------------------- arranque
 step "Levantando los contenedores (la primera vez descarga unos 11 GB: tarda varios minutos)"
 docker compose up -d --build
+# Un certificado nuevo con el panel ya corriendo (por ejemplo al volver a
+# correr el instalador): uvicorn lo lee solo al arrancar.
+[ "${tls,,}" = true ] && docker compose restart server >/dev/null 2>&1 || true
 
 info "esperando a que el panel responda..."
 up=0
 for _ in $(seq 1 60); do
   if docker compose exec -T server python -c \
-    "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/login', timeout=5).status == 200 else 1)" \
+    "$PANEL_CHECK" \
     >/dev/null 2>&1; then
     up=1; break
   fi
@@ -330,6 +397,46 @@ if [ "$PULL_MODEL" -eq 1 ]; then
     info "Aviso: no se pudo descargar. El panel funciona igual, sin las explicaciones de la IA."
     info "Reintenta con: docker compose exec ollama ollama pull $model"
   fi
+fi
+
+# ---------------------------------------------------------------- agente local
+step "Monitoreo de este servidor (agente de Shinji SOC)"
+agent_url="$scheme://127.0.0.1:8000"
+agent_value() { [ -f "$AGENT_DIR/.env" ] && sed -n "s/^$1=//p" "$AGENT_DIR/.env" | tail -n1 || true; }
+run_agent_install() {  # url key [ca]
+  local log=/var/log/shinji-soc-agent-install.log
+  info "instalando el agente (tarda uno o dos minutos; detalle en $log)..."
+  if bash agent/install.sh "$@" >"$log" 2>&1; then
+    chmod 600 "$log"
+    info "agente instalado: este servidor aparece en Monitoreo como \"$(hostname)\""
+  else
+    chmod 600 "$log"
+    info "Aviso: no se pudo instalar el agente. El panel funciona igual. Ultimas lineas:"
+    tail -n 8 "$log" | sed 's/^/      /'
+    info "Se reintenta volviendo a correr este instalador."
+  fi
+}
+agent_ca=()
+[ "$scheme" = https ] && agent_ca=("$REPO/certs/ca.crt")
+if [ "$INSTALL_AGENT" -eq 0 ]; then
+  info "omitido (--no-agent)"
+elif [ -f "$AGENT_DIR/.env" ]; then
+  current_url=$(agent_value SHINJI_SOC_SERVER_URL)
+  if [[ "$current_url" == http://127.0.0.1:8000 || "$current_url" == https://127.0.0.1:8000 ]] && [ "$current_url" != "$agent_url" ]; then
+    # El panel paso de HTTP a HTTPS (o al reves): mismo agente, otra direccion.
+    run_agent_install "$agent_url" "$(agent_value SHINJI_SOC_API_KEY)" "${agent_ca[@]}"
+  else
+    info "ya hay un agente en este equipo (habla con ${current_url:-?}): no se toca"
+  fi
+else
+  key=$(docker compose exec -T server python -m app.cli local-host "$(hostname)" 2>/dev/null | tail -n1 || true)
+  if [[ "$key" =~ ^[0-9a-f]{48}$ ]]; then
+    run_agent_install "$agent_url" "$key" "${agent_ca[@]}"
+  else
+    info "Aviso: no se pudo dar de alta este servidor en el panel; el agente no se instalo."
+    info "Se reintenta volviendo a correr este instalador."
+  fi
+  unset key
 fi
 
 if [ -f /etc/systemd/system/shinji-soc-update.timer ]; then
@@ -354,9 +461,18 @@ echo "================================================================"
 echo " Shinji SOC instalado en $REPO"
 echo "================================================================"
 if [ "${bind:-0.0.0.0}" = 127.0.0.1 ]; then
-  echo " Panel: solo desde este equipo (SERVER_BIND=127.0.0.1): http://127.0.0.1:8000"
+  echo " Panel: solo desde este equipo (SERVER_BIND=127.0.0.1): $scheme://127.0.0.1:8000"
 else
-  echo " Panel: http://${ip:-IP_DEL_SERVIDOR}:8000"
+  echo " Panel: $scheme://${ip:-IP_DEL_SERVIDOR}:8000"
+fi
+if [ "$scheme" = https ]; then
+  fp=$(openssl x509 -in certs/server/tls.crt -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2 || true)
+  echo
+  echo " El certificado es de una CA propia de esta instalacion: la primera vez el navegador"
+  echo " avisa que no lo conoce. Comprueba que la huella SHA-256 sea esta y acepta:"
+  echo "   ${fp:-(no se pudo leer: openssl x509 -in certs/server/tls.crt -noout -fingerprint -sha256)}"
+  echo " Para que no avise mas, importa la CA ($scheme://${ip:-IP_DEL_SERVIDOR}:8000/ca.crt) en el equipo"
+  echo " desde el que entras, o pon un certificado tuyo ($GUIDE, \"Certificado HTTPS\")."
 fi
 code=$(docker compose logs server 2>/dev/null | grep -o 'Codigo de instalacion: .*' | tail -n1 | sed 's/^Codigo de instalacion: //' || true)
 if [ -n "$code" ]; then
@@ -369,6 +485,6 @@ else
 fi
 echo
 echo " Siguientes pasos ($GUIDE):"
-echo "   - seccion 5: publicar el panel con Cloudflare Tunnel (HTTPS)"
-echo "   - seccion 6: agregar los servidores a vigilar (agentes)"
+echo "   - seccion 5: publicar el panel en internet con Cloudflare Tunnel (opcional)"
+echo "   - seccion 6: agregar los demas servidores a vigilar (agentes)"
 echo "================================================================"

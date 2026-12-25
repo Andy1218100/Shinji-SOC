@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, func
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, String, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -21,6 +21,13 @@ class User(Base):
     must_set_password: Mapped[bool] = mapped_column(Boolean, default=True)
 
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+    # Paso de 30 s del ultimo codigo de la app aceptado: el mismo codigo no
+    # sirve dos veces (antes valia durante ~90 s para cualquiera que lo viera).
+    mfa_last_step: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # Sube cuando se cierran las sesiones de la cuenta desde el servidor: las
+    # cookies con una epoca anterior dejan de valer (ver deps.get_current_user).
+    session_epoch: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
     failed_attempts: Mapped[int] = mapped_column(Integer, default=0)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

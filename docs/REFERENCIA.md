@@ -34,7 +34,7 @@ Cómo funciona cada parte, qué límites tiene y cómo usar la API. Para instala
 |---|---|
 | `server/` | Panel y API (FastAPI, Python 3.12). Recibe métricas, logs, inventario e informes; evalúa reglas de alerta y el motor de detección; cruza el inventario contra OSV.dev; guarda todo en PostgreSQL/TimescaleDB. |
 | `agent/` | Agente Python para cada servidor vigilado: un proceso con varias tareas (métricas, logs, inicios de sesión, procesos, inventario, comandos). `install.sh` lo trae embebido. |
-| `scripts/` | Instalador del panel (`install.sh`), comprobación de requisitos (`check_requirements.sh`), respaldos, restauración, descarga de GeoIP, actualización (`update.sh`, `install_auto_update.sh`), traslado a `/opt` (`move_to_opt.sh`) y tests. |
+| `scripts/` | Instalador del panel (`install.sh`), comprobación de requisitos (`check_requirements.sh`), certificado HTTPS (`tls_cert.sh`), respaldos, restauración, descarga de GeoIP, actualización (`update.sh`, `install_auto_update.sh`), traslado a `/opt` (`move_to_opt.sh`) y tests. |
 | `tools/mcp_audit/` | Servidor MCP para auditar la IA local con Claude Code. |
 
 Servicios de `docker-compose.yml`: `db` (TimescaleDB), `ollama` (IA local), `server`, `backup` y, opcional, `cloudflared` (Cloudflare Tunnel, se activa con `COMPOSE_PROFILES=cloudflare`). Postgres (5432) y Ollama (11434) solo escuchan en `127.0.0.1`.
@@ -307,7 +307,7 @@ Al guardar una corrección, los alias vuelven a ser el nombre y la IP reales.
 
 **Activar:** el paso a paso para Claude Code y Claude Desktop (token, registro, certificado de la CA, uso y problemas frecuentes) está en la [guía del servidor MCP](MCP.md).
 
-Variables que lee `server.py`: `SHINJI_SOC_URL` (por defecto `http://localhost:8000`), `SHINJI_SOC_AUDIT_TOKEN` (si no está, la toma de `AUDIT_API_TOKEN` en el `.env` de la carpeta del panel, `/opt/shinji-soc`) y `SHINJI_SOC_CA_FILE` (opcional, certificado raíz de una CA propia; con Cloudflare Tunnel no hace falta).
+Variables que lee `server.py`: `SHINJI_SOC_URL` (por defecto `https://localhost:8000` con la CA de `certs/ca.crt` si el `.env` tiene `SERVER_TLS=true`, si no `http://localhost:8000`), `SHINJI_SOC_AUDIT_TOKEN` (si no está, la toma de `AUDIT_API_TOKEN` en el `.env` de la carpeta del panel, `/opt/shinji-soc`) y `SHINJI_SOC_CA_FILE` (opcional, certificado raíz de una CA propia; con Cloudflare Tunnel no hace falta).
 
 ## Configuración desde el panel
 
@@ -359,10 +359,23 @@ El contenedor `backup` hace `pg_dump -Fc` cada `BACKUP_INTERVAL_HOURS` (24) en `
 
 ## Cuentas, sesiones y MFA
 
-- Contraseñas con argon2id; MFA por TOTP (RFC 6238, 6 dígitos, 30 s, se acepta el código anterior y el siguiente).
+- Contraseñas con argon2id; MFA por TOTP (RFC 6238, 6 dígitos, 30 s, se acepta el código anterior y el siguiente). Cada código sirve una sola vez: el panel guarda el último paso de 30 s usado por la cuenta (`mfa_last_step`) y rechaza ese y los anteriores, así que un código visto por encima del hombro o capturado no se puede reusar.
 - 10 códigos de respaldo de un solo uso por cuenta, guardados con argon2. Solo reemplazan al código en el inicio de sesión.
-- Sesión en una cookie firmada (`itsdangerous`), `HttpOnly` y `SameSite=Lax`, de 24 h por defecto; `Secure` con "Cookies solo por HTTPS".
-- 5 intentos fallidos (contraseña, código o código de respaldo) bloquean la cuenta 5 minutos.
+- Sesión en una cookie firmada (`itsdangerous`), `HttpOnly` y `SameSite=Lax`, de 24 h por defecto. Es `Secure` sola cuando se entra por HTTPS (también detrás de Cloudflare, por `X-Forwarded-Proto` o `CF-Visitor`), o siempre con "Cookies solo por HTTPS".
+- Cada cuenta tiene un contador de sesiones (`session_epoch`) que va dentro de la cookie. Cerrar sesión, cambiar la contraseña o el MFA, un reseteo de acceso y desactivar la cuenta lo suben: las cookies anteriores de esa cuenta dejan de valer en todos los dispositivos.
+- 5 intentos fallidos (contraseña, código o código de respaldo) bloquean la cuenta 5 minutos. Además, 20 fallos desde una misma IP en 10 minutos la frenan (HTTP 429), aunque cambie de usuario. La IP es la de la conexión; `CF-Connecting-IP` solo se toma si la conexión llega desde una red privada (el contenedor `cloudflared`), para que no se pueda inventar desde afuera.
+- Un usuario que no existe tarda lo mismo que una contraseña incorrecta (se verifica contra un hash de relleno), para que no se pueda averiguar qué usuarios existen por el tiempo de respuesta.
+- Las API keys de los agentes se guardan como SHA-256: la key solo se muestra al crear el servidor. Las de instalaciones anteriores se convierten al arrancar.
+
+## Protecciones del panel web
+
+- **HTTPS desde la instalación** (`SERVER_TLS=true`): uvicorn sirve TLS en el puerto 8000 con el certificado de `certs/server/`, firmado por la CA propia de la instalación que crea `scripts/tls_cert.sh` (EC P-256; CA de 10 años, certificado de 825 días con `localhost`, el nombre del equipo, sus IPv4 y `TLS_EXTRA_NAMES`). `update.sh` lo renueva cuando faltan menos de 30 días o cambian los nombres; un certificado que no firmó esa CA no se toca. La clave de la CA no entra al contenedor. El panel publica la CA en `GET /ca.crt` para importarla en el navegador y para los agentes, que la fijan por su huella SHA-256.
+- **HSTS** (`Strict-Transport-Security: max-age=15552000`) solo en respuestas por HTTPS, sin `includeSubDomains`, para no afectar otros servicios del dominio.
+- **Content-Security-Policy** en cada página: los scripts solo se ejecutan desde el propio panel, las CDN de las bibliotecas (jsDelivr y unpkg) y los bloques del panel que llevan el nonce de esa respuesta, distinto en cada carga. Sin `unsafe-inline` ni `eval` en `script-src`; `object-src 'none'`, `base-uri 'none'`, `form-action 'self'` y `frame-ancestors 'none'`. Las conexiones (`connect-src`) solo van al propio panel.
+- **Origen de las peticiones (CSRF):** un `POST`, `PUT`, `PATCH` o `DELETE` con `Origin` o `Referer` de otro sitio recibe 403, además de la cookie `SameSite=Lax`. Los agentes, el servidor MCP y los scripts que no mandan esas cabeceras no se ven afectados.
+- **Otras cabeceras:** `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin`, `Permissions-Policy` sin cámara, micrófono, ubicación, pagos ni USB, `Cross-Origin-Opener-Policy` y `Cross-Origin-Resource-Policy: same-origin`, y `Cache-Control: no-store` en todo lo que no es `/static/`, para que el navegador no guarde datos del panel en disco.
+- **Sin superficie de más:** la documentación automática de la API (`/docs`, `/redoc`, `/openapi.json`) está apagada, y el servidor no anuncia su nombre ni versión.
+- **Contenedor del panel** sin capacidades de Linux (`cap_drop: ALL`) y con `no-new-privileges`: un fallo en el panel no puede escalar dentro del contenedor.
 - Resetear el acceso de una cuenta genera una contraseña temporal y una clave MFA nueva.
 - No hay recuperación de contraseña por correo: un admin resetea el acceso desde **Usuarios**.
 
@@ -387,7 +400,7 @@ curl -b cookies.txt "https://panel.tudominio.com/api/v1/security-events?status=o
 curl -b cookies.txt https://panel.tudominio.com/api/v1/vulnerabilities
 ```
 
-Sin Cloudflare Tunnel, cambia la dirección por `http://IP_DEL_SERVIDOR:8000`. Los agentes se autentican aparte, con la API key de cada servidor en la cabecera `X-API-Key`.
+Sin Cloudflare Tunnel, cambia la dirección por `https://IP_DEL_SERVIDOR:8000` y agrega `--cacert ca.crt` (la CA de `/ca.crt`) a cada `curl`. Los agentes se autentican aparte, con la API key de cada servidor en la cabecera `X-API-Key`.
 
 ## Actualizar versiones
 
@@ -463,4 +476,6 @@ docker compose exec server python -m scripts.simulate_attack --clean
 - La IA local es un modelo de 3B parámetros: sus textos se validan, pero pueden ser imprecisos. Los datos (CVE, versiones) siempre vienen de OSV.
 - De cada evento se guarda quién lo aprobó, descartó o marcó como conocido y cuándo, pero no hay un registro de auditoría general de las acciones en el panel.
 - Los logins fallidos de iTop no se detectan por separado: iTop no los distingue en el log de Apache (ver [PRUEBAS.md](PRUEBAS.md#límites-conocidos)).
-- Pensado para infraestructura propia. Si el panel se expone a internet, que sea por HTTPS, con "Cookies solo por HTTPS" activado y el puerto 8000 cerrado.
+- Pensado para infraestructura propia. Si el panel se expone a internet, que sea por Cloudflare Tunnel (u otro proxy con certificado público), con el puerto 8000 cerrado a la red (`SERVER_BIND=127.0.0.1`).
+- Las bibliotecas del navegador (Chart.js, Leaflet, la del código QR, las banderas) se cargan desde jsDelivr y unpkg, que la Content-Security-Policy permite. Si una de esas CDN sirviera código alterado, se ejecutaría en el panel.
+- El límite de intentos por IP vive en la memoria del servidor: se reinicia cuando se reinicia el contenedor.

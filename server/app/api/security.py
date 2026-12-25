@@ -117,7 +117,7 @@ async def allow_security_event(event_id: str, payload: AllowProcessRequest, db: 
     if event.kind not in known_processes.RULE_KINDS:
         raise HTTPException(status_code=400, detail="Solo los puertos nuevos y las salidas de cuentas de servicio "
                                                     "se pueden marcar como proceso conocido")
-    if not auth.verify_totp(admin.mfa_secret, payload.mfa_code):
+    if not await auth.check_totp(db, admin, payload.mfa_code):
         raise HTTPException(status_code=401, detail="Codigo MFA invalido")
     detail = event.detail or {}
     process = known_processes.process_name(detail)
@@ -301,7 +301,7 @@ async def add_allowlist(payload: AllowedIPCreate, db: AsyncSession = Depends(get
                         admin: User = Depends(require_admin)):
     """Pide MFA: una IP en la lista blanca no se bloquea nunca sola. Si ya
     estaba bloqueada (te bloqueaste a ti mismo), se desbloquea."""
-    if not auth.verify_totp(admin.mfa_secret, payload.mfa_code):
+    if not await auth.check_totp(db, admin, payload.mfa_code):
         raise HTTPException(status_code=401, detail="Codigo MFA invalido")
     try:
         network = allowlist.normalize(payload.network)

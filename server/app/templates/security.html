@@ -162,8 +162,8 @@
   <p id="ai-answer" style="color: var(--text-primary); margin-top: var(--space-3);"></p>
 </section>
 
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script>
+<script nonce="{{ csp_nonce(request) }}" src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script nonce="{{ csp_nonce(request) }}">
 const isAdmin = {{ 'true' if user.is_admin else 'false' }};
 
 // Todo lo que viene de la API se escapa: el resumen de IA sale de un prompt

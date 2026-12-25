@@ -59,9 +59,9 @@
     </div>
   </div>
 
-  <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
-  <script src="/static/js/app.js"></script>
-  <script>
+  <script nonce="{{ csp_nonce(request) }}" src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+  <script nonce="{{ csp_nonce(request) }}" src="/static/js/app.js"></script>
+  <script nonce="{{ csp_nonce(request) }}">
     let pendingToken = null;
 
     async function postJson(url, body) {

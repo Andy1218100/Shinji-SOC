@@ -1,6 +1,6 @@
 # Manual de instalación de Shinji SOC
 
-Esta guía lleva de cero a una instalación funcionando: el servidor con el panel, la publicación por HTTPS con Cloudflare Tunnel, la cuenta de administración con MFA, los agentes en los servidores que quieres vigilar y la actualización automática.
+Esta guía lleva de cero a una instalación funcionando: el servidor con el panel (con HTTPS desde el primer arranque y vigilándose a sí mismo), la cuenta de administración con MFA, los agentes en los servidores que quieres vigilar, la publicación opcional con Cloudflare Tunnel y la actualización automática.
 
 - [1. Cómo está armado](#1-cómo-está-armado)
 - [2. Requisitos](#2-requisitos)
@@ -8,7 +8,7 @@ Esta guía lleva de cero a una instalación funcionando: el servidor con el pane
 - [4. Primer ingreso: la cuenta super admin](#4-primer-ingreso-la-cuenta-super-admin)
 - [5. Publicar el panel con Cloudflare Tunnel](#5-publicar-el-panel-con-cloudflare-tunnel)
 - [6. Agregar servidores (agentes)](#6-agregar-servidores-agentes)
-- [7. Cerrar el acceso sin cifrar](#7-cerrar-el-acceso-sin-cifrar)
+- [7. Certificado HTTPS](#7-certificado-https)
 - [8. Actualización automática](#8-actualización-automática)
 - [9. Configuración opcional](#9-configuración-opcional)
 - [10. Respaldos](#10-respaldos)
@@ -36,7 +36,7 @@ Esta guía lleva de cero a una instalación funcionando: el servidor con el pane
 - **Cloudflare Tunnel** publica el panel en tu dominio con HTTPS y un certificado público. El contenedor `cloudflared` abre una conexión **saliente** hacia Cloudflare: no hace falta abrir puertos en el router ni en el firewall.
 - **El agente** se instala en cada servidor Linux que quieres vigilar. Manda métricas, logs de acceso, inicios de sesión SSH y el inventario de paquetes a `https://panel.tudominio.com`, y ejecuta los bloqueos que apruebas en el panel.
 
-Cloudflare es opcional: el panel también funciona solo en tu red, por `http://IP:8000` (sin cifrar).
+Cloudflare es opcional: el panel también funciona solo en tu red, por `https://IP:8000`. El instalador crea un certificado firmado por una autoridad (CA) propia de la instalación, así que el tráfico va cifrado desde el primer arranque, también en la red local ([sección 7](#7-certificado-https)). El servidor del panel queda vigilado por su propio agente desde la instalación.
 
 ## 2. Requisitos
 
@@ -185,10 +185,12 @@ Hace, en orden:
 2. **Quita lo que choca con Docker Engine:** `podman-docker`, `docker.io`, el Compose v1 y el resto de la lista de las guías de Docker. Antes muestra todo lo que `apt` va a quitar (también lo que depende de esos paquetes, como Podman) y pregunta. Si Podman queda instalado, apaga su servicio y borra el enlace que deja en el lugar del socket de Docker. Si hay contenedores de Podman de un intento anterior del panel (`shinji-soc-...`), pregunta si borrarlos; los demás no los toca.
 3. **Comprueba el resultado** con `scripts/check_requirements.sh`. Si queda algo que no puede resolver solo, como un puerto ocupado por otro programa, se detiene y dice cómo resolverlo.
 4. **Crea el `.env`** y pregunta lo único que hay que decidir antes de arrancar: **la contraseña de la base de datos**. Pide escribirla dos veces y no la muestra. Al menos 12 caracteres, sin `$`, comillas, `\`, `` ` ``, `#` ni espacios, porque Docker Compose los interpreta. Si aprietas Enter sin escribir nada, genera una al azar; queda en el `.env` y no hace falta recordarla. La clave de las sesiones (`SESSION_SECRET_KEY`) la genera sola. Lo demás queda como en `.env.example` y se cambia después desde el panel, en **Configuración**.
-5. **Levanta los contenedores** y espera a que el panel responda. La primera vez descarga unos 11 GB de imágenes y tarda varios minutos.
-6. **Descarga el modelo de IA** (`qwen2.5:3b`, 1,9 GB). Si falla, el panel funciona igual; se reintenta con `docker compose exec ollama ollama pull qwen2.5:3b`.
-7. **Pregunta si activar la [actualización automática](#8-actualización-automática).**
-8. **Muestra la dirección del panel y el código de instalación** para crear la cuenta super admin ([sección 4](#4-primer-ingreso-la-cuenta-super-admin)).
+5. **Crea el certificado HTTPS** con `scripts/tls_cert.sh`: una CA propia de la instalación y un certificado del panel firmado por ella, válido para `localhost`, el nombre del equipo y sus IPs. No hay que configurar nada; cómo cambiarlo después está en la [sección 7](#7-certificado-https).
+6. **Levanta los contenedores** y espera a que el panel responda. La primera vez descarga unos 11 GB de imágenes y tarda varios minutos.
+7. **Descarga el modelo de IA** (`qwen2.5:3b`, 1,9 GB). Si falla, el panel funciona igual; se reintenta con `docker compose exec ollama ollama pull qwen2.5:3b`.
+8. **Instala el agente en el mismo servidor**, para que el panel vigile la máquina en la que corre desde el primer momento: aparece en **Monitoreo** con el nombre del equipo. Si la instalación del agente falla, el panel funciona igual; el detalle queda en `/var/log/shinji-soc-agent-install.log`.
+9. **Pregunta si activar la [actualización automática](#8-actualización-automática).**
+10. **Muestra la dirección del panel** (`https://IP:8000`), **la huella del certificado** para comprobarlo en el navegador y **el código de instalación** para crear la cuenta super admin ([sección 4](#4-primer-ingreso-la-cuenta-super-admin)).
 
 Se puede volver a correr: lo que ya está hecho lo salta, y un `.env` que ya existe no lo cambia. Nunca borra datos sin preguntar. Si encuentra una base de datos de un intento anterior y el `.env` no tiene su contraseña, pregunta si borrarla; si no, se detiene, porque una contraseña nueva no entraría en esa base.
 
@@ -196,6 +198,7 @@ Se puede volver a correr: lo que ya está hecho lo salta, y un `.env` que ya exi
 |---|---|
 | `--yes` | No preguntar nada: contraseña de la base al azar y actualización automática activada. Si hiciera falta borrar algo, se detiene. |
 | `--no-model` | No descargar el modelo de IA (por ejemplo, si vas a usar Claude). |
+| `--no-agent` | No instalar el agente en el servidor del panel. |
 
 > **Elige la contraseña de la base al instalar.** Postgres la lee una sola vez, cuando crea la base; cambiarla después en el `.env` no la cambia en la base (ver [Cambié la contraseña de la base de datos](#cambié-la-contraseña-de-la-base-de-datos-en-el-env)).
 
@@ -244,7 +247,15 @@ Todo lo demás se puede dejar como está y ajustar después desde el panel, en *
 
 > **Importante:** el `.env` contiene contraseñas y claves. No lo subas a ningún repositorio (ya está en `.gitignore`).
 
-**3. Levanta los contenedores**
+**3. Crea el certificado HTTPS.** Con `SERVER_TLS=true` (lo trae `.env.example`) el panel no arranca sin él:
+
+```bash
+sudo bash scripts/tls_cert.sh
+```
+
+Si prefieres HTTP sin cifrar (por ejemplo, porque solo vas a entrar por Cloudflare Tunnel), pon `SERVER_TLS=false` en el `.env` y salta este paso.
+
+**4. Levanta los contenedores**
 
 ```bash
 docker compose up -d --build
@@ -252,7 +263,7 @@ docker compose up -d --build
 
 La primera vez tarda varios minutos: descarga unos 11 GB de imágenes.
 
-**4. Descarga el modelo de IA**
+**5. Descarga el modelo de IA**
 
 ```bash
 docker compose exec ollama ollama pull qwen2.5:3b
@@ -260,13 +271,25 @@ docker compose exec ollama ollama pull qwen2.5:3b
 
 Son 1,9 GB. Sin el modelo, el panel funciona igual, pero los eventos y las vulnerabilidades no tienen explicación de la IA.
 
-**5. Comprueba que todo esté corriendo**
+**6. Comprueba que todo esté corriendo**
 
 ```bash
 docker compose ps
 ```
 
 `db`, `ollama`, `server` y `backup` tienen que aparecer como `Up`, y `db` como `healthy`.
+
+**7. Vigila el propio servidor (opcional).** Crea el host y su API key, e instala el agente apuntando al panel local:
+
+```bash
+KEY=$(docker compose exec -T server python -m app.cli local-host "$(hostname)")
+```
+
+```bash
+sudo bash agent/install.sh https://127.0.0.1:8000 "$KEY" certs/ca.crt
+```
+
+Con `SERVER_TLS=false`, usa `http://127.0.0.1:8000` y sin el tercer argumento.
 
 ## 4. Primer ingreso: la cuenta super admin
 
@@ -280,8 +303,8 @@ Este código existe para que nadie más pueda crear la cuenta de administración
 
 **2. Abre el panel.** Sin usuarios, te lleva solo al asistente de primera instalación.
 
-- Desde el mismo servidor, o desde tu red: `http://IP_DEL_SERVIDOR:8000`.
-- Si el servidor es remoto y solo tienes SSH, abre un túnel desde tu equipo y entra a `http://localhost:8000`:
+- Desde el mismo servidor, o desde tu red: `https://IP_DEL_SERVIDOR:8000`. El navegador avisa que el certificado no es de confianza, porque lo firmó la CA de tu instalación y no una pública: comprueba que la huella SHA-256 que muestra el navegador sea la que mostró el instalador, y continúa. Para que no vuelva a avisar, importa la CA ([sección 7](#7-certificado-https)).
+- Si el servidor es remoto y solo tienes SSH, abre un túnel desde tu equipo y entra a `https://localhost:8000`:
 
   ```bash
   ssh -N -L 8000:127.0.0.1:8000 usuario@servidor
@@ -338,9 +361,11 @@ En el panel de Cloudflare, el túnel tiene que pasar a estado conectado; elige *
 
 - **Subdomain:** por ejemplo `panel`.
 - **Domain:** tu dominio.
-- **Service URL:** `http://server:8000`
+- **Service URL:** `https://server:8000` (con `SERVER_TLS=false`, `http://server:8000`).
 
   Es `server`, el nombre del contenedor del panel, y no `localhost`: `cloudflared` corre en su propio contenedor y llega al panel por la red interna de Docker.
+
+- Con `https://`, en **Additional application settings > TLS**, activa **No TLS Verify**. El certificado del panel lo firmó la CA de tu instalación, que Cloudflare no conoce; sin esa opción, el dominio responde con un error 502. Los visitantes ven el certificado público de Cloudflare.
 
 Elige **Add route**. El panel queda en `https://panel.tudominio.com`, con un certificado público ([documentación de Cloudflare](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/get-started/create-remote-tunnel/)).
 
@@ -362,24 +387,72 @@ curl -fsSL https://raw.githubusercontent.com/Andy1218100/Shinji-SOC/main/agent/i
 sudo bash /tmp/install.sh https://panel.tudominio.com LA_API_KEY
 ```
 
-Con Cloudflare Tunnel no hace falta ningún certificado extra. Sin Cloudflare, usa `http://IP_DEL_SERVIDOR:8000`.
+Con Cloudflare Tunnel no hace falta ningún certificado extra. Sin Cloudflare, el comando que muestra el panel ya incluye la descarga de la CA y la comprobación de su huella ([guía del agente](AGENTE.md#2-instalar)).
 
 **3. Comprueba:** `systemctl status shinji-soc-agent`. En el panel, el servidor aparece en **Monitoreo** con métricas en menos de un minuto.
 
-## 7. Cerrar el acceso sin cifrar
+## 7. Certificado HTTPS
 
-Cuando el panel y todos los agentes ya entren por tu dominio:
+El instalador deja el panel en `https://IP:8000` sin pedir nada. `scripts/tls_cert.sh` crea:
 
-1. En el `.env`, pon `SERVER_BIND=127.0.0.1`. El puerto 8000 sin cifrar queda solo para el propio servidor; `cloudflared` sigue llegando al panel por la red interna de Docker.
-2. Aplica el cambio:
+| Archivo | Qué es |
+|---|---|
+| `certs/ca.key`, `certs/ca.crt` | La autoridad (CA) propia de esta instalación, de 10 años. La clave queda solo en el servidor, legible solo para root, y no entra al contenedor. |
+| `certs/server/tls.crt`, `certs/server/tls.key` | El certificado del panel, firmado por esa CA, de 825 días. Vale para `localhost`, `127.0.0.1`, el nombre del equipo y sus IPs. |
 
-   ```bash
-   docker compose up -d server
-   ```
+La actualización automática ([sección 8](#8-actualización-automática)) lo renueva sola cuando faltan menos de 30 días o el servidor tiene una IP o un nombre nuevo, y reinicia el panel. Los agentes no se tocan: confían en la CA, que no cambia.
 
-   En Docker Desktop, la primera vez puede fallar con "ports are not available", porque el puerto del contenedor anterior todavía no se liberó. Volver a correrlo lo resuelve.
+Su estado, su huella y estos mismos pasos se ven en el panel, en **Configuración > Seguridad > HTTPS y certificado**.
 
-3. En **Configuración > Sesiones y acceso**, activa **Cookies solo por HTTPS**. Desde ese momento solo se puede iniciar sesión por `https://`.
+**Que el navegador no avise.** Descarga la CA desde `https://IP_DEL_SERVIDOR:8000/ca.crt` (o desde Configuración) e impórtala como autoridad de confianza en el equipo desde el que entras:
+
+- Windows: doble clic en el archivo, **Instalar certificado**, **Equipo local**, **Colocar todos los certificados en el siguiente almacén**, **Entidades de certificación raíz de confianza**.
+- macOS: ábrelo en **Acceso a Llaveros**, y en el certificado, **Confiar > Al utilizar este certificado: Confiar siempre**.
+- Linux (Debian/Ubuntu): `sudo cp shinji-soc-ca.crt /usr/local/share/ca-certificates/ && sudo update-ca-certificates`. Firefox usa su propio almacén: **Ajustes > Privacidad y seguridad > Certificados > Ver certificados > Autoridades > Importar**.
+
+Importa solo una CA cuya huella hayas comprobado: el instalador la muestra al terminar, y también `sha256sum certs/ca.crt` en el servidor.
+
+**Agregar un nombre o una IP** (un dominio interno, otra red): ponlos en `TLS_EXTRA_NAMES` del `.env`, separados por coma (por ejemplo `TLS_EXTRA_NAMES=soc.empresa.local,10.8.0.1`), y renueva:
+
+```bash
+sudo bash scripts/tls_cert.sh --renew && sudo docker compose restart server
+```
+
+**Usar tu propio certificado** (de Let's Encrypt o de la CA de tu empresa): copia el certificado con su cadena y la clave, y reinicia. La renovación automática no toca un certificado que no firmó la CA de la instalación:
+
+```bash
+sudo cp fullchain.pem certs/server/tls.crt
+```
+
+```bash
+sudo install -m 600 privkey.pem certs/server/tls.key
+```
+
+```bash
+sudo docker compose restart server
+```
+
+Si los agentes se instalaron con `certs/ca.crt`, con un certificado público ya no lo necesitan, pero tampoco molesta: si el certificado nuevo no lo firmó esa CA, reinstálalos sin el tercer argumento ([guía del agente](AGENTE.md#pasar-a-https)). Para volver al certificado de la instalación, usa el `--renew` de arriba.
+
+**Ver el estado desde la terminal:**
+
+```bash
+sudo bash scripts/tls_cert.sh --check
+```
+
+**Volver a HTTP** (no recomendado; por ejemplo, si solo entras por Cloudflare Tunnel): `SERVER_TLS=false` en el `.env`, `sudo docker compose up -d server`, y en Cloudflare la Service URL vuelve a `http://server:8000`. Los agentes que apuntaban a `https://` hay que reinstalarlos con `http://`.
+
+**Cerrar el puerto 8000 a la red.** Si todo entra por Cloudflare, pon `SERVER_BIND=127.0.0.1` en el `.env` y aplica con `sudo docker compose up -d server`. El panel queda solo para el propio servidor (su agente sigue llegando por `127.0.0.1`); `cloudflared` llega por la red interna de Docker. En Docker Desktop, la primera vez puede fallar con "ports are not available", porque el puerto del contenedor anterior todavía no se liberó; volver a correrlo lo resuelve.
+
+### Instalaciones anteriores, que usaban HTTP
+
+Una instalación anterior sigue por HTTP al actualizarse: su `.env` no tiene `SERVER_TLS`, y pasar a HTTPS cambia la dirección a la que llegan los agentes. Para pasar a HTTPS, vuelve a correr el instalador en el servidor:
+
+```bash
+cd /opt/shinji-soc && sudo bash scripts/install.sh
+```
+
+Pregunta si activar HTTPS (si ya hay agentes, la respuesta por defecto es no). Después, reinstala cada agente con la dirección `https://` y la CA ([guía del agente](AGENTE.md#pasar-a-https)); hasta entonces dejan de reportar. El agente del propio servidor lo pasa el instalador. Con Cloudflare, cambia también la Service URL a `https://server:8000` con **No TLS Verify**.
 
 ## 8. Actualización automática
 
@@ -516,7 +589,7 @@ ss -ltnp | grep -E ':(5432|11434|8000)\b'
 
 ### Cloudflare y el panel
 
-**El dominio muestra un error 502 de Cloudflare.** El túnel funciona, pero no llega al panel. Revisa que el **Service URL** de la ruta sea `http://server:8000` y que el panel esté corriendo (`docker compose ps`).
+**El dominio muestra un error 502 de Cloudflare.** El túnel funciona, pero no llega al panel. Revisa que el **Service URL** de la ruta sea `https://server:8000` con **No TLS Verify** activado (con `SERVER_TLS=false`, `http://server:8000`) y que el panel esté corriendo (`docker compose ps`).
 
 **El túnel no se conecta.** Revisa el log: `docker compose logs cloudflared`. Comprueba que `COMPOSE_PROFILES=cloudflare` esté en el `.env` (sin eso, el contenedor no arranca) y que el token esté completo.
 
@@ -572,7 +645,13 @@ En los dos casos, comprueba con `docker compose logs server | tail -5`: no tiene
 
 **El código del MFA siempre es inválido.** Casi siempre es la hora del teléfono: los códigos dependen del reloj. Activa la hora automática en el teléfono. Si perdiste el teléfono, ver el [manual de MFA](MFA.md#perdí-o-cambié-el-teléfono).
 
-**Activé "Cookies solo por HTTPS" y ya no puedo entrar.** Se está entrando por `http://`. Entra por `https://panel.tudominio.com`, o pon `SESSION_COOKIE_SECURE=false` en el `.env` y corre `docker compose up -d server`.
+**Activé "Cookies solo por HTTPS" y ya no puedo entrar.** Se está entrando por `http://`. Entra por `https://`, o pon `SESSION_COOKIE_SECURE=false` en el `.env` y corre `docker compose up -d server`. Por `https://` las cookies ya van marcadas como seguras sin esa opción.
+
+**El panel no arranca: "Falta el certificado".** Con `SERVER_TLS=true`, el panel necesita `certs/server/tls.crt` y `tls.key`. Créalos con `sudo bash scripts/tls_cert.sh && sudo docker compose up -d server`.
+
+**"Demasiados intentos fallidos desde tu IP".** Después de 20 intentos fallidos de inicio de sesión desde una misma IP en 10 minutos, el panel la frena unos minutos, aunque se pruebe con usuarios distintos. Espera y vuelve a probar.
+
+**Cerré sesión y se cerró también en el otro equipo.** Es a propósito: cerrar sesión, cambiar la contraseña o el MFA cierra las sesiones de esa cuenta en todos los dispositivos.
 
 **La actualización automática no actualiza.** Mira `journalctl -u shinji-soc-update`. Los motivos más comunes: archivos del proyecto modificados a mano (`git status` los muestra; `git checkout -- archivo` los devuelve a la versión del repositorio) o una versión que falló y quedó marcada (se reintenta con `update.sh --retry`).
 

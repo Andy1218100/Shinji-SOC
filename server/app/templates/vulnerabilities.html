@@ -37,7 +37,7 @@
   <p id="ai-answer" style="color: var(--text-primary); margin-top: var(--space-3);"></p>
 </section>
 
-<script>
+<script nonce="{{ csp_nonce(request) }}">
 const severityClass = { critical: 'crit', warning: 'warn', info: 'ok' };
 const URGENCY_LABELS = { unimportant: 'sin importancia', 'not yet assigned': 'sin evaluar', low: 'baja', medium: 'media', high: 'alta' };
 function urgencyLabel(u) { return u ? (URGENCY_LABELS[u] || u) : 'sin dato'; }

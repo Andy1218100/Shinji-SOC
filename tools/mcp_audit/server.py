@@ -5,7 +5,8 @@ necesita API key de Anthropic. Solo usa la biblioteca estandar de Python
 (el protocolo MCP por stdio es JSON-RPC 2.0, un mensaje por linea).
 
 Configuracion (variables de entorno, o se leen del .env del proyecto):
-  SHINJI_SOC_URL           URL del servidor (por defecto http://localhost:8000)
+  SHINJI_SOC_URL           URL del servidor (por defecto https://localhost:8000
+                           con SERVER_TLS=true en el .env, si no http://)
   SHINJI_SOC_AUDIT_TOKEN   el AUDIT_API_TOKEN del servidor
   SHINJI_SOC_CA_FILE       opcional: certificado raiz de una CA propia, si
                            el panel usa HTTPS con un certificado que no es
@@ -45,9 +46,18 @@ def _load_env_file() -> dict:
 
 
 _ENV = _load_env_file()
-BASE_URL = os.environ.get("SHINJI_SOC_URL", "http://localhost:8000").rstrip("/")
+_PROJECT = Path(__file__).resolve().parents[2]
+# En el propio servidor del panel: con SERVER_TLS=true el panel solo
+# responde por https, con el certificado de su CA propia (certs/ca.crt).
+_LOCAL_TLS = _ENV.get("SERVER_TLS", "").lower() == "true"
+_DEFAULT_URL = "https://localhost:8000" if _LOCAL_TLS else "http://localhost:8000"
+BASE_URL = os.environ.get("SHINJI_SOC_URL", _DEFAULT_URL).rstrip("/")
 TOKEN = os.environ.get("SHINJI_SOC_AUDIT_TOKEN") or _ENV.get("AUDIT_API_TOKEN", "")
 CA_FILE = os.environ.get("SHINJI_SOC_CA_FILE", "")
+if not CA_FILE and _LOCAL_TLS and BASE_URL.startswith(("https://localhost", "https://127.0.0.1")):
+    local_ca = _PROJECT / "certs" / "ca.crt"
+    if local_ca.is_file():
+        CA_FILE = str(local_ca)
 if CA_FILE and not os.path.isfile(CA_FILE):
     sys.exit(f"SHINJI_SOC_CA_FILE apunta a un archivo que no existe: {CA_FILE}")
 # Sin CA_FILE se usan los certificados del sistema (en Windows, el almacen

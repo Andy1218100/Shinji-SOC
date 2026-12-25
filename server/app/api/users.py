@@ -78,6 +78,7 @@ async def deactivate_user(
         raise HTTPException(status_code=404, detail="No encontrado")
     _check_can_manage(admin, user)
     user.active = False
+    auth.close_sessions(user)
     await db.commit()
     return {"status": "ok"}
 
@@ -144,6 +145,9 @@ async def reset_password(
     # validos. En el proximo login se escanea un QR nuevo.
     user.mfa_secret = auth.generate_mfa_secret()
     user.mfa_enabled = False
+    user.mfa_last_step = None
+    # Fuera de las sesiones abiertas: quien tuviera la cuenta no sigue dentro.
+    auth.close_sessions(user)
     await recovery.delete_codes(db, user)
     user.failed_attempts = 0
     user.locked_until = None

@@ -12,5 +12,7 @@ server/data/*.mmdb
 docker-compose.override.yml
 .mcp.json
 backups/
-# Certificados (por ejemplo, la CA de un panel con certificado propio)
+# Certificados: la CA y el certificado HTTPS del panel (scripts/tls_cert.sh)
+certs/
 *.crt
+*.key

@@ -6,11 +6,11 @@ perdio el telefono, no hay codigo de la app para dar) y despues un codigo
 del telefono nuevo.
 """
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.auth import _register_failure, _register_success
+from app.api.auth import _register_failure, _register_success, _set_session_cookie
 from app.api.deps import get_current_user
 from app.core.db import get_db
 from app.models.user import User
@@ -47,7 +47,7 @@ async def account(user: User = Depends(get_current_user), db: AsyncSession = Dep
 @router.post("/recovery-codes")
 async def regenerate_recovery_codes(payload: MfaCode, user: User = Depends(get_current_user),
                                     db: AsyncSession = Depends(get_db)):
-    if not auth.verify_totp(user.mfa_secret, payload.mfa_code):
+    if not await auth.check_totp(db, user, payload.mfa_code):
         await _register_failure(db, user)
         raise HTTPException(status_code=401, detail="Codigo MFA invalido")
     codes = await recovery.replace_codes(db, user)
@@ -70,8 +70,8 @@ async def mfa_change_begin(payload: PasswordOnly, user: User = Depends(get_curre
 
 
 @router.post("/mfa/finish")
-async def mfa_change_finish(payload: MfaChangeFinish, user: User = Depends(get_current_user),
-                            db: AsyncSession = Depends(get_db)):
+async def mfa_change_finish(payload: MfaChangeFinish, request: Request, response: Response,
+                            user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     secret = auth.read_mfa_change_token(payload.pending_token, str(user.id))
     if not secret:
         raise HTTPException(status_code=401, detail="Pasaron mas de 15 minutos: empieza de nuevo")
@@ -80,8 +80,13 @@ async def mfa_change_finish(payload: MfaChangeFinish, user: User = Depends(get_c
         raise HTTPException(status_code=401, detail="Codigo invalido: revisa que sea el del telefono nuevo y su hora")
     user.mfa_secret = secret
     user.mfa_enabled = True
+    user.mfa_last_step = None  # los pasos eran de la clave anterior
+    # Telefono nuevo (quizas porque el anterior se perdio): se cierran las
+    # sesiones de los otros dispositivos y esta sigue con una cookie nueva.
+    auth.close_sessions(user)
     # Codigos nuevos con la clave nueva: los anteriores pueden estar junto
     # al telefono perdido.
     codes = await recovery.replace_codes(db, user)
     await _register_success(db, user)
+    _set_session_cookie(request, response, user)
     return {"recovery_codes": codes}

@@ -28,6 +28,15 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO" || exit 1
 HEALTH_TIMEOUT="${SHINJI_SOC_HEALTH_TIMEOUT:-180}"   # segundos que se espera a que el panel responda
 KEEP_PRE_UPDATE=5    # respaldos previos a actualizar que se conservan
+# Comprobacion de que el panel responde, desde dentro de su contenedor:
+# primero por HTTPS (SERVER_TLS=true) y si no por HTTP. Sin verificar el
+# certificado: es el contenedor hablando consigo mismo.
+PANEL_CHECK="import ssl, sys, urllib.request as u
+c = ssl._create_unverified_context()
+def ok(s):
+    try: return u.urlopen(s + '://127.0.0.1:8000/login', timeout=5, context=c).status == 200
+    except Exception: return False
+sys.exit(0 if ok('https') or ok('http') else 1)"
 FAILED_FILE="$REPO/backups/.actualizacion-fallida"   # version que fallo (no se versiona)
 
 CHECK_ONLY=0
@@ -54,6 +63,37 @@ fi
 command -v git >/dev/null 2>&1 || fail "falta git"
 command -v docker >/dev/null 2>&1 || fail "falta docker"
 [ -d .git ] || fail "$REPO no es un clon de git: instala con git clone (docs/INSTALACION.md)"
+
+# Certificado HTTPS del panel: se renueva solo si vence en menos de 30 dias
+# o si el equipo cambio de IP (scripts/tls_cert.sh). Va antes de buscar
+# versiones nuevas para que corra cada hora aunque no haya ninguna.
+if [ "$CHECK_ONLY" -eq 0 ] && [ -f scripts/tls_cert.sh ] \
+   && grep -qiE '^[[:space:]]*SERVER_TLS[[:space:]]*=[[:space:]]*"?true' .env 2>/dev/null; then
+  tls_out=$(bash scripts/tls_cert.sh 2>&1) || log "Aviso: no se pudo revisar el certificado HTTPS: $(printf '%s' "$tls_out" | tail -n1)"
+  case "$(printf '%s\n' "$tls_out" | tail -n1)" in
+    "tls_cert: creado"|"tls_cert: renovado")
+      log "Certificado HTTPS renovado; reinicio el panel para usarlo."
+      printf '%s\n' "$tls_out" | sed 's/^/    /'
+      docker compose restart server >/dev/null 2>&1 || log "Aviso: no se pudo reiniciar el panel (docker compose restart server)." ;;
+  esac
+fi
+
+# El contenedor del panel corre sin capacidades de Linux (cap_drop: ALL en
+# docker-compose.yml): su root ya no puede escribir archivos de otro dueno.
+# En un repo clonado por otro usuario, el .env, los respaldos y server/data
+# pasan a ser de root (el .env tiene contrasenas: ademas queda 600). Sin
+# esto, la pagina Configuracion no podria guardar.
+if [ "$CHECK_ONLY" -eq 0 ] && [ "$(id -u)" -eq 0 ]; then
+  for path in .env backups server/data; do
+    [ -e "$path" ] || continue
+    if [ -n "$(find "$path" ! -user 0 -print -quit 2>/dev/null)" ]; then
+      chown -R root:root "$path" && log "$path ahora es de root (el panel corre sin capacidades y no podria escribirlo)."
+    fi
+  done
+  if [ -f .env ] && [ "$(stat -c %a .env)" != 600 ]; then
+    chmod 600 .env && log ".env ahora es legible solo para root (tiene contrasenas)."
+  fi
+fi
 
 branch=$(g rev-parse --abbrev-ref HEAD) || fail "no se pudo leer la rama actual"
 [ "$branch" != "HEAD" ] || fail "el repositorio no esta en una rama (HEAD suelto)"
@@ -114,7 +154,7 @@ fi
 
 panel_ok() {
   docker compose exec -T server python -c \
-    "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/login', timeout=5).status == 200 else 1)" \
+    "$PANEL_CHECK" \
     >/dev/null 2>&1
 }
 
