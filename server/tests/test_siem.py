@@ -157,3 +157,48 @@ class ProcessTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KnownProcessRepeatTests(unittest.TestCase):
+    """Un proceso conocido que abre puertos al azar deja un evento por dia."""
+
+    class Session:
+        def __init__(self, rows):
+            self.rows, self.added, self.commits = rows, [], 0
+
+        async def execute(self, _stmt):
+            rows = self.rows
+            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: rows))
+
+        def add(self, obj):
+            self.added.append(obj)
+
+        async def commit(self):
+            self.commits += 1
+
+    RULE = SimpleNamespace(process="playitd", user="playit", unit="playit.service")
+
+    def detail(self, port):
+        return {"proto": "udp", "port": port, "process": "playitd", "user": "playit"}
+
+    def test_repeat_updates_the_days_event(self):
+        import asyncio
+        prev = SimpleNamespace(detail={"process": "playitd", "user": "playit",
+                                       "proceso_conocido": "playitd, cuenta playit, servicio playit.service"})
+        session = self.Session([prev])
+        out = asyncio.run(ids.create_event(session, host(), "new_listener", "local:udp/7488", self.detail(7488),
+                                           known_rule=self.RULE))
+        self.assertIs(out, prev)
+        self.assertEqual(session.added, [])
+        self.assertEqual(prev.detail["repeticiones"], 2)
+        self.assertEqual(prev.detail["ultimo_origen"], "local:udp/7488")
+        asyncio.run(ids.create_event(session, host(), "new_listener", "local:udp/9000", self.detail(9000),
+                                     known_rule=self.RULE))
+        self.assertEqual(prev.detail["repeticiones"], 3)
+
+    def test_other_process_is_not_merged(self):
+        import asyncio
+        other = SimpleNamespace(detail={"process": "java", "user": "amp", "proceso_conocido": "java, cuenta amp"})
+        found = asyncio.run(ids._recent_known_event(self.Session([other]), "h1", "new_listener",
+                                                    dict(self.detail(1), proceso_conocido="playitd, cuenta playit")))
+        self.assertIsNone(found)

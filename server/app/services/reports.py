@@ -51,7 +51,7 @@ DETAIL_LABELS = {
     "target": "Objetivo", "info": "Detalle", "veces": "Veces", "ultima": "Última vez", "sin_permiso": "Sin permiso de sudo",
     "uid_0": "UID 0 (otra cuenta root)", "antes": "Antes, desde esa IP", "peticiones_waf": "Peticiones al WAF (24 h)",
     "rutas_de_escaner": "Rutas de escáner o protegidas (24 h)", "eventos_web": "Eventos web (24 h)", "horas": "Horas revisadas", "correlacion": "Correlación",
-    "proceso_conocido": "Regla de proceso conocido", "lista_de_amenazas": "En lista de redes maliciosas",
+    "proceso_conocido": "Regla de proceso conocido", "repeticiones": "Veces en 24 h", "ultimo_origen": "Último puerto o destino", "ultimo_visto": "Visto por última vez", "lista_de_amenazas": "En lista de redes maliciosas",
     "detras_de_proxy": "IP de un proxy o tunel", "ip_de_proxy": "IP de un proxy o tunel",
     "rutas_sospechosas": "Rutas de escáner en la ventana", "bloqueo_automatico": "Bloqueo automático",
     "bloqueo_sugerido": "Duración sugerida para el próximo bloqueo", "bloqueo_extendido": "Bloqueo extendido",

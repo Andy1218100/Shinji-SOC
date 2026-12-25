@@ -345,6 +345,30 @@ async def _open_event(session: AsyncSession, host_id, kind: str, source_ip: str)
     return result.scalar_one_or_none()
 
 
+# Un proceso conocido que abre puertos al azar (por ejemplo playitd, un
+# puerto UDP nuevo cada pocos minutos) dejaba cientos de eventos por dia en
+# el historial. Ahora deja uno por proceso y por dia, que cuenta las veces.
+KNOWN_REPEAT_WINDOW = timedelta(hours=24)
+
+
+async def _recent_known_event(session: AsyncSession, host_id, kind: str, detail: dict) -> SecurityEvent | None:
+    since = datetime.now(timezone.utc) - KNOWN_REPEAT_WINDOW
+    rows = (await session.execute(
+        select(SecurityEvent).where(
+            SecurityEvent.host_id == host_id,
+            SecurityEvent.kind == kind,
+            SecurityEvent.status == "allowed",
+            SecurityEvent.created_at >= since,
+        ).order_by(SecurityEvent.created_at.desc()).limit(200)
+    )).scalars().all()
+    for event in rows:
+        prev = event.detail or {}
+        if (prev.get("process"), prev.get("user"), prev.get("proceso_conocido")) == \
+                (detail.get("process"), detail.get("user"), detail.get("proceso_conocido")):
+            return event
+    return None
+
+
 async def create_event(
     session: AsyncSession,
     host: Host,
@@ -362,6 +386,15 @@ async def create_event(
     if known_rule is not None:
         severity, status, suggested_action = "info", "allowed", None
         detail["proceso_conocido"] = known_processes.rule_text(known_rule)
+        previous = await _recent_known_event(session, host.id, kind, detail)
+        if previous is not None:
+            prev = dict(previous.detail or {})
+            prev["repeticiones"] = int(prev.get("repeticiones") or 1) + 1
+            prev["ultimo_origen"] = source_ip
+            prev["ultimo_visto"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            previous.detail = prev  # objeto nuevo: SQLAlchemy ve el cambio del JSON
+            await session.commit()
+            return previous
     # Bloquear la IP de Cloudflare o de un tunel no frena al atacante y corta
     # trafico legitimo: el evento queda, sin la accion.
     if suggested_action == "block_ip" and netlists.is_proxy(source_ip):

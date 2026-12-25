@@ -69,15 +69,24 @@ async def _host_names(db: AsyncSession) -> dict:
     return {h.id: h.name for h in (await db.execute(select(Host))).scalars().all()}
 
 
+LIST_LIMIT = 500
+
+
 @router.get("/security-events", response_model=list[SecurityEventOut], dependencies=[Depends(get_current_user)])
 async def list_security_events(
     status: str | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
 ):
-    stmt = select(SecurityEvent).order_by(SecurityEvent.created_at.desc()).limit(500)
+    newest = select(SecurityEvent).order_by(SecurityEvent.created_at.desc())
     if status:
-        stmt = stmt.where(SecurityEvent.status == status)
-    events = (await db.execute(stmt)).scalars().all()
+        events = (await db.execute(newest.where(SecurityEvent.status == status).limit(LIST_LIMIT))).scalars().all()
+    else:
+        # Las abiertas van siempre, aunque sean viejas: con solo los ultimos
+        # 500, el historial de un proceso conocido las dejaba afuera y el
+        # contador del menu (que pide status=open) no coincidia con la pagina.
+        opened = (await db.execute(newest.where(SecurityEvent.status == "open").limit(LIST_LIMIT))).scalars().all()
+        rest = (await db.execute(newest.where(SecurityEvent.status != "open").limit(LIST_LIMIT))).scalars().all()
+        events = sorted([*opened, *rest], key=lambda e: e.created_at, reverse=True)
     names = await _host_names(db)
     commands: dict = {}
     ids = [e.id for e in events if e.status == "approved"]

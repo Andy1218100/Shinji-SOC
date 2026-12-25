@@ -573,6 +573,7 @@ function whoFacts(ev) {
                  ...(sig.legitimo || []).map(s => `<span class="signal good">${esc(s)}</span>`)];
   if (chips.length) out += `<div class="signals">${chips.join('')}</div>`;
   if (d.proceso_conocido) out += `<div class="facts">Regla de proceso conocido: ${esc(d.proceso_conocido)}</div>`;
+  if (d.repeticiones > 1) out += `<div class="facts">Visto ${esc(String(d.repeticiones))} veces en 24 h; la ultima, ${esc(d.ultimo_origen || '')} (${esc(new Date(d.ultimo_visto).toLocaleString())})</div>`;
   if (d.ip_de_proxy || d.detras_de_proxy) out += '<div class="facts">La IP es de Cloudflare o de un tunel, no del atacante: no se puede bloquear.</div>';
   return out;
 }
