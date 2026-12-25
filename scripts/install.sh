@@ -336,31 +336,26 @@ tls=$(env_get SERVER_TLS)
 tls_enabled_now=0
 if [ -z "$tls" ]; then
   # .env de una instalacion de antes de HTTPS: el panel sigue en HTTP hasta
-  # que se active. Los agentes que ya estan instalados hablan con
-  # http://...:8000 y dejarian de conectar hasta reinstalarlos.
-  hosts=$(docker compose exec -T server python -m app.cli hosts 2>/dev/null | tail -n1 || true)
+  # que se active. Los agentes que hablan con http://...:8000 no se cortan:
+  # con HTTPS, el puerto atiende HTTP para ellos (app/serve.py) y se pasan
+  # solos a https:// con su actualizacion automatica.
   echo "    Este panel funciona por HTTP sin cifrar. Se puede pasar a HTTPS con un certificado propio."
-  default=S
-  if [[ "$hosts" =~ ^[0-9]+$ ]] && [ "$hosts" -gt 0 ]; then
-    echo "    Ojo: tiene $hosts host(s) con agente. Esos agentes usan http:// y dejan de conectar hasta"
-    echo "    reinstalarlos con la direccion https y la CA del panel (docs/AGENTE.md, \"Pasar a HTTPS\")."
-    default=N
-  fi
-  if [ "$ASSUME_YES" -eq 0 ] && confirm "Activar HTTPS ahora?" "$default"; then
+  echo "    Los agentes ya instalados siguen reportando y se pasan solos a https:// en menos de una hora."
+  if [ "$ASSUME_YES" -eq 0 ] && confirm "Activar HTTPS ahora?" S; then
     env_set SERVER_TLS true
     tls=true
     tls_enabled_now=1
   else
     env_set SERVER_TLS false
     tls=false
-    info "sigue por HTTP. Para activarlo despues: vuelve a correr este instalador y borra antes la linea SERVER_TLS del .env"
+    info "sigue por HTTP. Para activarlo despues: Configuracion > Seguridad > HTTPS y certificado > Activar HTTPS"
   fi
 fi
 if [ "${tls,,}" = true ]; then
   bash scripts/tls_cert.sh | sed 's/^/    /' || die "no se pudo crear el certificado HTTPS (scripts/tls_cert.sh)"
   if [ "$tls_enabled_now" -eq 1 ] && [[ "$(env_get COMPOSE_PROFILES)" == *cloudflare* ]]; then
-    echo "    Tunel de Cloudflare: en su panel, cambia el servicio del hostname publico a"
-    echo "    https://server:8000 y activa \"No TLS Verify\" (TLS, en la configuracion de la ruta)."
+    echo "    Tunel de Cloudflare: sigue funcionando con http://server:8000. Para cifrar tambien ese tramo,"
+    echo "    cambia el servicio del hostname publico a https://server:8000 con \"No TLS Verify\"."
   fi
 else
   info "HTTPS desactivado (SERVER_TLS=false): el panel usa HTTP"
@@ -438,6 +433,11 @@ else
   fi
   unset key
 fi
+
+# Para el boton "Activar HTTPS" del panel (si se instalo sin HTTPS) y otros
+# pedidos del panel que necesitan al servidor.
+bash scripts/panel_requests.sh --install >/dev/null 2>&1 \
+  || info "Aviso: no se pudo instalar la unidad de pedidos del panel (sudo bash scripts/panel_requests.sh --install)."
 
 if [ -f /etc/systemd/system/shinji-soc-update.timer ]; then
   step "Actualizacion automatica"

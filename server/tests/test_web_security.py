@@ -5,13 +5,14 @@ import asyncio
 import os
 import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
 import pyotp
 
 from app.core import security
-from app.serve import uvicorn_options
+from app.serve import tls_files, uvicorn_options
 from app.services import auth, host_keys, login_throttle
 from tests.helpers import override
 
@@ -194,16 +195,19 @@ class HostKeyTests(unittest.TestCase):
 
 
 class ServeTests(unittest.TestCase):
+    def test_options(self):
+        opts = uvicorn_options()
+        self.assertEqual(opts["port"], 8000)
+        self.assertFalse(opts["server_header"])
+
     def test_http_when_tls_is_off(self):
         with override(server_tls=False):
-            opts = uvicorn_options()
-        self.assertNotIn("ssl_certfile", opts)
-        self.assertFalse(opts["server_header"])
+            self.assertIsNone(tls_files())
 
     def test_tls_needs_the_certificate(self):
         with override(server_tls=True, tls_cert_file="/no/existe.crt", tls_key_file="/no/existe.key"):
             with self.assertRaises(SystemExit) as ctx:
-                uvicorn_options()
+                tls_files()
         self.assertIn("tls_cert.sh", str(ctx.exception))
 
     def test_tls_with_certificate(self):
@@ -212,9 +216,93 @@ class ServeTests(unittest.TestCase):
             for p in (cert, key):
                 open(p, "w").close()
             with override(server_tls=True, tls_cert_file=cert, tls_key_file=key):
-                opts = uvicorn_options()
-        self.assertEqual(opts["ssl_certfile"], cert)
-        self.assertEqual(opts["ssl_keyfile"], key)
+                self.assertEqual(tls_files(), (cert, key))
+
+    def test_dual_listener_serves_plain_http(self):
+        # El camino sin TLS del puerto doble: el primer byte no es 0x16 y la
+        # conexion va a uvicorn tal cual, con la IP real del cliente. (El
+        # camino con TLS se prueba en la instalacion completa.)
+        import http.client
+        import socket as socketlib
+        import ssl as ssllib
+        import threading
+
+        import uvicorn
+
+        from app.serve import DualServer
+
+        seen = {}
+
+        async def app(scope, receive, send):
+            if scope["type"] != "http":
+                return
+            seen["scheme"], seen["client"] = scope["scheme"], scope["client"][0]
+            await send({"type": "http.response.start", "status": 200, "headers": [(b"content-length", b"2")]})
+            await send({"type": "http.response.body", "body": b"ok"})
+
+        with socketlib.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        server = DualServer(uvicorn.Config(app, host="127.0.0.1", port=port, lifespan="off", log_level="warning"),
+                            ssllib.SSLContext(ssllib.PROTOCOL_TLS_SERVER))
+        thread = threading.Thread(target=server.run, daemon=True)
+        thread.start()
+        try:
+            for _ in range(100):
+                if server.started:
+                    break
+                threading.Event().wait(0.05)
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request("GET", "/")
+            resp = conn.getresponse()
+            self.assertEqual((resp.status, resp.read()), (200, b"ok"))
+            conn.close()
+        finally:
+            server.should_exit = True
+            thread.join(10)
+        self.assertEqual(seen, {"scheme": "http", "client": "127.0.0.1"})
+
+
+class HttpsRedirectTests(unittest.TestCase):
+    def scope(self, headers=(), path="/settings", scheme="http"):
+        hs = [(b"host", b"10.0.0.5:8000"), *[(k.encode(), v.encode()) for k, v in headers]]
+        return {"type": "http", "method": "GET", "path": path, "raw_path": path.encode(), "query_string": b"a=1",
+                "headers": hs, "scheme": scheme}
+
+    def test_browsers_go_to_https(self):
+        with override(server_tls=True):
+            self.assertTrue(security.needs_https_redirect(self.scope()))
+            sent = []
+
+            async def send(m):
+                sent.append(m)
+            asyncio.run(security._redirect_to_https(self.scope(), send))
+        self.assertEqual(sent[0]["status"], 308)
+        self.assertIn((b"location", b"https://10.0.0.5:8000/settings?a=1"), sent[0]["headers"])
+
+    def test_agents_mcp_ca_and_proxies_stay_on_http(self):
+        with override(server_tls=True):
+            for scope in (self.scope([("x-api-key", "k")]), self.scope([("x-audit-token", "t")]),
+                          self.scope(path="/ca.crt"), self.scope([("x-forwarded-proto", "https")]),
+                          self.scope([("cf-visitor", '{"scheme":"https"}')]), self.scope(scheme="https")):
+                self.assertFalse(security.needs_https_redirect(scope), scope["headers"])
+
+    def test_no_redirect_without_tls(self):
+        with override(server_tls=False):
+            self.assertFalse(security.needs_https_redirect(self.scope()))
+
+
+class HostRequestTests(unittest.TestCase):
+    def test_request_and_status(self):
+        from app.services import host_requests
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(host_requests, "REQUESTS_DIR", Path(d)):
+            self.assertEqual(host_requests.https_state(), {"pending": False, "watcher": False, "status": None})
+            Path(d, "watcher").write_text("x")
+            host_requests.request_https()
+            Path(d, "https.status").write_text('{"state": "running", "message": "Creando el certificado", "at": "t"}')
+            state = host_requests.https_state()
+        self.assertTrue(state["pending"] and state["watcher"])
+        self.assertEqual(state["status"]["state"], "running")
 
 
 if __name__ == "__main__":

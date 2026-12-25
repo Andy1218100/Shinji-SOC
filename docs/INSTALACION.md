@@ -440,19 +440,35 @@ Si los agentes se instalaron con `certs/ca.crt`, con un certificado público ya 
 sudo bash scripts/tls_cert.sh --check
 ```
 
+**HTTP en el mismo puerto.** Con HTTPS activo, el puerto 8000 también atiende HTTP, pero solo para lo que no es un navegador: los agentes (traen su API key), el servidor MCP (trae su token) y `/ca.crt`. A un navegador que entra por `http://` se lo manda a `https://`. Por eso los agentes instalados con `http://` no dejan de reportar al activar HTTPS. Las peticiones que llegan por HTTPS a través de un proxy (Cloudflare Tunnel con `http://server:8000`) tampoco se redirigen.
+
 **Volver a HTTP** (no recomendado; por ejemplo, si solo entras por Cloudflare Tunnel): `SERVER_TLS=false` en el `.env`, `sudo docker compose up -d server`, y en Cloudflare la Service URL vuelve a `http://server:8000`. Los agentes que apuntaban a `https://` hay que reinstalarlos con `http://`.
 
 **Cerrar el puerto 8000 a la red.** Si todo entra por Cloudflare, pon `SERVER_BIND=127.0.0.1` en el `.env` y aplica con `sudo docker compose up -d server`. El panel queda solo para el propio servidor (su agente sigue llegando por `127.0.0.1`); `cloudflared` llega por la red interna de Docker. En Docker Desktop, la primera vez puede fallar con "ports are not available", porque el puerto del contenedor anterior todavía no se liberó; volver a correrlo lo resuelve.
 
 ### Instalaciones anteriores, que usaban HTTP
 
-Una instalación anterior sigue por HTTP al actualizarse: su `.env` no tiene `SERVER_TLS`, y pasar a HTTPS cambia la dirección a la que llegan los agentes. Para pasar a HTTPS, vuelve a correr el instalador en el servidor:
+Una instalación anterior sigue por HTTP al actualizarse: su `.env` no tiene `SERVER_TLS`. Para pasar a HTTPS, en el panel: **Configuración > Seguridad > HTTPS y certificado > Activar HTTPS**, con el código MFA. El servidor:
+
+1. crea la CA y el certificado (`scripts/tls_cert.sh`);
+2. pone `SERVER_TLS=true` en el `.env` y reinicia el contenedor del panel, que vuelve en unos segundos por `https://`. Si no responde por HTTPS en 2 minutos, vuelve a HTTP como estaba y la página muestra el error;
+3. pasa a `https://` el agente del propio servidor.
+
+La página pasa sola a `https://`. El navegador avisa que no conoce el certificado hasta que importes la CA (arriba).
+
+Los agentes de los demás servidores siguen reportando por `http://` y se pasan solos a `https://` con su actualización automática, en menos de una hora: bajan `/ca.crt`, comprueban que su huella sea la que el panel les informó con su API key, prueban `https://` con ella y recién entonces cambian la dirección. Si el nombre o la IP con que el agente llega al panel no está en el certificado, sigue por `http://`: agrégalo a `TLS_EXTRA_NAMES` (arriba). Los que no tienen actualización automática se pasan a mano ([guía del agente](AGENTE.md#pasar-a-https)). Con Cloudflare no hace falta cambiar nada; si quieres que el tramo hasta el panel también vaya cifrado, cambia la Service URL a `https://server:8000` con **No TLS Verify**.
+
+El botón lo atiende `scripts/panel_requests.sh` en el servidor, a través de la unidad `shinji-soc-requests.path` de systemd: el contenedor del panel no tiene acceso al servidor y solo deja un archivo en `server/data/requests/`. La instalan el instalador y la actualización automática. Si no está, la página muestra el comando para instalarla:
+
+```bash
+cd /opt/shinji-soc && sudo bash scripts/panel_requests.sh --install
+```
+
+Sin el panel, desde el servidor, también se puede volver a correr el instalador, que pregunta si activar HTTPS:
 
 ```bash
 cd /opt/shinji-soc && sudo bash scripts/install.sh
 ```
-
-Pregunta si activar HTTPS (si ya hay agentes, la respuesta por defecto es no). Después, reinstala cada agente con la dirección `https://` y la CA ([guía del agente](AGENTE.md#pasar-a-https)); hasta entonces dejan de reportar. El agente del propio servidor lo pasa el instalador. Con Cloudflare, cambia también la Service URL a `https://server:8000` con **No TLS Verify**.
 
 ## 8. Actualización automática
 

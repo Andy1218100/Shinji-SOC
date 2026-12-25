@@ -945,6 +945,16 @@ input:disabled, select:disabled, button:disabled {
   color: var(--text-primary);
 }
 .settings-callout.warn { border-color: var(--warn); }
+.settings-progress {
+  margin: var(--space-4) 0 var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  color: var(--text-primary);
+}
+.settings-tls .settings-callout + .settings-callout { margin-top: var(--space-3); }
+.settings-tls .settings-actions { margin-top: var(--space-4); }
 .settings-callout.crit { border-color: var(--crit); }
 .settings-section > h2 {
   margin-bottom: var(--space-1);

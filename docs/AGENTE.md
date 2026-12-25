@@ -211,7 +211,9 @@ Si instalaste el panel de cero (base de datos nueva), las API keys anteriores ya
 
 ## Pasar a HTTPS
 
-Cuando el panel pasa de `http://` a `https://` con el certificado de la instalación ([manual de instalación](INSTALACION.md#instalaciones-anteriores-que-usaban-http)), cada agente que apuntaba a `http://IP:8000` deja de reportar hasta que lo reinstales con la dirección nueva y la CA. En cada servidor vigilado, como root, con el `install.sh` del paso 2:
+Cuando el panel pasa de `http://` a `https://` con el certificado de la instalación ([manual de instalación](INSTALACION.md#instalaciones-anteriores-que-usaban-http)), los agentes que apuntaban a `http://IP:8000` siguen reportando por `http://` (el puerto atiende los dos) y, con la actualización automática, se pasan solos a `https://` en menos de una hora. Antes de cambiar la dirección comprueban la CA del panel con su API key y prueban la conexión; si algo falla, siguen por `http://` y lo anotan en `journalctl -u shinji-soc-agent-update`. Lo más común es que el nombre o la IP con que el agente llega al panel no esté en el certificado: agrégalo a `TLS_EXTRA_NAMES` en el panel ([manual de instalación](INSTALACION.md#7-certificado-https)).
+
+Para pasarlo a mano (un agente sin actualización automática), en el servidor vigilado, como root, con el `install.sh` del paso 2:
 
 ```bash
 curl -fsSk https://IP_DEL_PANEL:8000/ca.crt -o /tmp/shinji-soc-ca.crt

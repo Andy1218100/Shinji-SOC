@@ -9,7 +9,8 @@ from app.core.db import get_db
 from app.models.host import Host
 from app.models.security import Command
 from app.schemas.security import CommandOut, CommandResultIn
-from app.services import agent_version, blocking, vuln_scan
+from app.core.config import settings
+from app.services import agent_version, blocking, tls_info, vuln_scan
 
 router = APIRouter(prefix="/api/v1", tags=["commands"])
 
@@ -17,8 +18,15 @@ router = APIRouter(prefix="/api/v1", tags=["commands"])
 @router.get("/agent/version")
 async def agent_installer_version(host: Host = Depends(get_current_host)):
     """Que version del agente tiene este panel (la usa la actualizacion
-    automatica de los agentes)."""
-    return {"installer_sha256": agent_version.installer_sha256()}
+    automatica de los agentes). Con HTTPS y el certificado de la CA de la
+    instalacion, tambien la huella de esa CA: un agente que todavia llega
+    por http:// baja /ca.crt, comprueba que sea esta y se pasa a https://."""
+    out = {"installer_sha256": agent_version.installer_sha256()}
+    if settings.server_tls:
+        tls = tls_info.info()
+        if tls.get("local_ca") and tls.get("ca_sha256"):
+            out["https_ca_sha256"] = tls["ca_sha256"]
+    return out
 
 
 @router.get("/commands/pending", response_model=list[CommandOut])

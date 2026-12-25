@@ -9,6 +9,7 @@ venv/
 .DS_Store
 *.log
 server/data/*.mmdb
+server/data/requests/
 docker-compose.override.yml
 .mcp.json
 backups/

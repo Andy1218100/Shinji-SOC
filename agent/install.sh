@@ -2930,9 +2930,10 @@ env_value() {
 }
 
 panel_version() {
-  # Hash del instalador que tiene el panel. Sale vacio si el panel no lo
-  # informa (version anterior del panel) y con codigo 2 si no responde. La
-  # API key va por variable de entorno, no en la linea de comandos.
+  # Hash del instalador que tiene el panel y, si el panel usa HTTPS con la
+  # CA de su instalacion, la huella de esa CA: "HASH HUELLA", con "-" en lo
+  # que el panel no informa. Codigo 2 si no responde. La API key va por
+  # variable de entorno, no en la linea de comandos.
   PANEL_URL="$1" PANEL_KEY="$2" PANEL_CA="$3" python3 - <<'PY'
 import json, os, re, ssl, sys, urllib.error, urllib.request
 url = os.environ["PANEL_URL"].rstrip("/") + "/api/v1/agent/version"
@@ -2941,18 +2942,57 @@ req = urllib.request.Request(url, headers={"X-API-Key": os.environ["PANEL_KEY"],
                                            "User-Agent": "shinji-soc-agent-update"})
 try:
     with urllib.request.urlopen(req, timeout=30, context=ctx) as resp:
-        value = (json.load(resp) or {}).get("installer_sha256") or ""
+        data = json.load(resp) or {}
 except urllib.error.HTTPError as exc:
     if exc.code == 404:
-        value = ""
+        data = {}
     else:
         print(f"el panel respondio {exc.code}", file=sys.stderr)
         sys.exit(2)
 except Exception as exc:
     print(str(exc)[:200], file=sys.stderr)
     sys.exit(2)
-print(value if re.fullmatch(r"[0-9a-f]{64}", str(value)) else "")
+def sha(key):
+    value = str(data.get(key) or "")
+    return value if re.fullmatch(r"[0-9a-f]{64}", value) else "-"
+print(sha("installer_sha256"), sha("https_ca_sha256"))
 PY
+}
+
+migrate_https() {
+  # El panel paso a HTTPS y el agente todavia llega por http://: baja la CA
+  # del panel, comprueba que sea la que anuncio (por el mismo canal con la
+  # API key), prueba https:// con ella y recien entonces cambia la
+  # direccion. Si algo no da (por ejemplo, el nombre que usa el agente no
+  # esta en el certificado), sigue por http:// como hasta ahora.
+  local want=$1 base https_url ca got
+  base=${server_url%/}
+  https_url="https://${base#http://}"
+  ca="$TMP_DIR/panel-ca.crt"
+  if ! download "$base/ca.crt" "$ca" 2>/dev/null; then
+    log "El panel usa HTTPS pero no se pudo bajar su CA; sigue por http://"
+    return 1
+  fi
+  got=$(sha256sum "$ca" | cut -d' ' -f1)
+  if [ "$got" != "$want" ]; then
+    log "La CA que entrego el panel no es la que anuncio; sigue por http://"
+    return 1
+  fi
+  if ! panel_version "$https_url" "$api_key" "$ca" >/dev/null 2>"$TMP_DIR/err"; then
+    log "El panel no responde por $https_url con su CA ($(head -c 150 "$TMP_DIR/err")); sigue por http://"
+    return 1
+  fi
+  install -m 644 -o root -g root "$ca" "$INSTALL_DIR/ca.crt" || return 1
+  sed -i "s|^SHINJI_SOC_SERVER_URL=.*|SHINJI_SOC_SERVER_URL=$https_url|" "$INSTALL_DIR/.env"
+  if grep -q '^SHINJI_SOC_CA_FILE=' "$INSTALL_DIR/.env"; then
+    sed -i "s|^SHINJI_SOC_CA_FILE=.*|SHINJI_SOC_CA_FILE=$INSTALL_DIR/ca.crt|" "$INSTALL_DIR/.env"
+  else
+    echo "SHINJI_SOC_CA_FILE=$INSTALL_DIR/ca.crt" >> "$INSTALL_DIR/.env"
+  fi
+  systemctl restart shinji-soc-agent 2>/dev/null || true
+  server_url=$https_url
+  ca_file="$INSTALL_DIR/ca.crt"
+  log "El panel usa HTTPS: el agente ahora habla con $https_url"
 }
 
 download() {
@@ -3002,7 +3042,7 @@ cmd_desactivar() {
 }
 
 cmd_revisar() {
-  local retry=$1 url new_hash old_hash server_url api_key ca_file tmp wanted rc
+  local retry=$1 url new_hash old_hash server_url api_key ca_file tmp wanted https_ca rc
   local re_url='^https?://[A-Za-z0-9._~:/%+-]+$' re_panel='^https?://[][A-Za-z0-9._~:/%+-]+$'
   url=$(conf_value SHINJI_SOC_UPDATE_URL)
   url=${url:-$DEFAULT_URL}
@@ -3030,6 +3070,12 @@ cmd_revisar() {
     log "No se pudo consultar al panel: $(head -c 200 "$tmp/err")"
     write_status error "no se pudo consultar al panel"
     return 1
+  fi
+  read -r wanted https_ca <<< "$wanted"
+  [ "$wanted" = "-" ] && wanted=""
+  [ "${https_ca:--}" = "-" ] && https_ca=""
+  if [ -n "$https_ca" ] && [ -z "$ca_file" ] && [[ "$server_url" == http://* ]]; then
+    migrate_https "$https_ca" || true
   fi
   old_hash=$(installed_hash)
   if [ -z "$wanted" ]; then

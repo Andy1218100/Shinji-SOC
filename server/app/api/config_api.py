@@ -7,7 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import require_superadmin
 from app.core.db import get_db
 from app.models.user import User
-from app.services import app_settings, auth, backups, notify, retention, tls_info
+from app.core.config import settings
+from app.services import app_settings, auth, backups, host_requests, notify, retention, tls_info
 
 router = APIRouter(prefix="/api/v1/config", tags=["config"])
 logger = logging.getLogger("config")
@@ -43,8 +44,27 @@ async def get_config():
 @router.get("/tls", dependencies=[Depends(require_superadmin)])
 async def get_tls():
     """Certificado HTTPS del panel: solo lectura, se cambia en el servidor
-    (docs/INSTALACION.md, "Certificado HTTPS")."""
-    return tls_info.info()
+    (docs/INSTALACION.md, "Certificado HTTPS"). "request" es el estado del
+    boton Activar HTTPS."""
+    return {**tls_info.info(), "request": host_requests.https_state()}
+
+
+@router.post("/tls/enable")
+async def enable_tls(payload: MfaOnly, admin: User = Depends(require_superadmin),
+                     db: AsyncSession = Depends(get_db)):
+    """Pide al servidor que active HTTPS (scripts/panel_requests.sh)."""
+    await _check_mfa(db, admin, payload.mfa_code)
+    if settings.server_tls:
+        raise HTTPException(status_code=409, detail="HTTPS ya esta activo")
+    if not host_requests.watcher_installed():
+        raise HTTPException(
+            status_code=409,
+            detail="El servidor no tiene instalada la unidad que atiende este pedido: "
+                   "corre sudo bash scripts/panel_requests.sh --install en la carpeta del panel",
+        )
+    host_requests.request_https()
+    logger.info("Activar HTTPS pedido por %s", admin.username)
+    return {"status": "pending"}
 
 
 @router.put("")

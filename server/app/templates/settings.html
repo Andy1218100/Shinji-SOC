@@ -33,7 +33,7 @@ const CATEGORIES = [
 const VIRTUAL_GROUPS = ['Resumen', 'HTTPS y certificado'];
 const GROUP_DESC = {
   'Resumen': 'El estado de lo mas importante. Toca un item para ir a su seccion.',
-  'HTTPS y certificado': 'El certificado con el que el panel sirve HTTPS. Se cambia en el servidor, no desde esta pagina.',
+  'HTTPS y certificado': 'El certificado con el que el panel sirve HTTPS. Se activa desde aca; cambiar el certificado se hace en el servidor.',
   'Notificaciones': 'Avisos por Telegram, ntfy o correo cuando hay un evento de seguridad o vulnerabilidades para actualizar. Se puede usar uno, varios o ninguno.',
   'Inteligencia artificial': 'La IA resume los eventos, lee los informes de los hosts y recomienda que hacer con cada vulnerabilidad.',
   'Deteccion de intrusos': 'Cuando una misma IP pasa estos umbrales se abre un evento de seguridad.',
@@ -211,6 +211,7 @@ function renderStatus() {
 function tlsBadge() {
   const t = tlsState;
   if (!t) return ['idle', 'Leyendo...'];
+  if (tlsBusy()) return ['idle', 'Activando HTTPS...'];
   if (!t.enabled) return location.protocol === 'https:' ? ['ok', 'HTTPS por un proxy o tunel'] : ['crit', 'HTTP sin cifrar'];
   if (!t.cert_present) return ['crit', 'Falta el certificado'];
   if (t.days_left < 15) return ['crit', `HTTPS: el certificado vence en ${t.days_left} dias`];
@@ -227,13 +228,7 @@ function renderTls() {
   const dir = 'cd /opt/shinji-soc   # la carpeta del panel';
   let state;
   if (!t.enabled) {
-    const via = location.protocol === 'https:'
-      ? ', pero a esta pagina llegaste por HTTPS de un proxy o tunel (por ejemplo Cloudflare): el tramo hasta tu navegador va cifrado.'
-      : '. Las contrasenas y las cookies viajan sin cifrar por la red.';
-    state = `<p class="settings-callout warn">El panel sirve <strong>HTTP sin cifrar</strong> (<code>SERVER_TLS=false</code>)${via}</p>
-      <h3>Activar HTTPS</h3>
-      <p>En el servidor, borra la linea <code>SERVER_TLS</code> del <code>.env</code> y vuelve a correr el instalador: crea el certificado y pasa el panel a <code>https://</code>. Los agentes instalados con <code>http://</code> hay que reinstalarlos con la direccion nueva (docs/AGENTE.md, "Pasar a HTTPS").</p>
-      ${cmd(`${dir}\nsudo sed -i '/^SERVER_TLS=/d' .env\nsudo bash scripts/install.sh`)}`;
+    state = tlsDisabledHtml(t, dir);
   } else if (!t.cert_present) {
     state = `<p class="settings-callout crit">Falta el certificado: crealo en el servidor.</p>${cmd(`${dir}\nsudo bash scripts/tls_cert.sh && sudo docker compose restart server`)}`;
   } else {
@@ -249,7 +244,11 @@ function renderTls() {
       ${t.ca_sha256 ? `<div class="settings-actions"><a class="btn sm" href="/ca.crt" download>Descargar la CA (ca.crt)</a>
         <p>Importala en tu equipo para que el navegador no avise. Los agentes la usan para confiar en el panel.</p></div>` : ''}`;
   }
-  if (!t.enabled) { el.innerHTML = state; return; }
+  if (!t.enabled) {
+    el.innerHTML = state;
+    document.getElementById('tls-enable-btn')?.addEventListener('click', (e) => askEnableTls(e.target));
+    return;
+  }
   el.innerHTML = `${state}
     <h3>Como cambiarlo</h3>
     <ol class="settings-steps">
@@ -268,6 +267,99 @@ async function loadTls() {
   tlsState = res && res.ok ? await res.json() : { enabled: false, cert_present: false, error: true };
   renderTls();
   renderStatus();
+  if (tlsBusy()) startTlsPoll();
+}
+
+// --- Activar HTTPS desde el panel (scripts/panel_requests.sh en el servidor)
+function tlsBusy() {
+  const r = (tlsState && tlsState.request) || {};
+  return !tlsState?.enabled && (r.pending || (r.status && r.status.state === 'running'));
+}
+
+function tlsDisabledHtml(t, dir) {
+  const r = t.request || {};
+  const st = r.status || {};
+  const viaProxy = location.protocol === 'https:';
+  const head = `<p class="settings-callout warn">El panel sirve <strong>HTTP sin cifrar</strong> (<code>SERVER_TLS=false</code>)${viaProxy
+    ? ', pero a esta pagina llegaste por HTTPS de un proxy o tunel (por ejemplo Cloudflare): el tramo hasta tu navegador va cifrado.'
+    : '. Las contrasenas y las cookies viajan sin cifrar por la red.'}</p>`;
+  if (tlsBusy()) {
+    return `${head}<p class="settings-progress" role="status" id="tls-progress"><strong>Activando HTTPS:</strong> ${esc(st.state === 'running' ? st.message : 'esperando al servidor')}...</p>
+      <p>El panel se reinicia unos segundos.${viaProxy ? '' : ' Esta pagina pasa sola a <code>https://</code>.'}</p>`;
+  }
+  const err = st.state === 'error'
+    ? `<p class="settings-callout crit">No se pudo activar (${esc(new Date(st.at).toLocaleString())}): ${esc(st.message)}</p>` : '';
+  if (!r.watcher) {
+    return `${head}${err}<h3>Activar HTTPS</h3>
+      <p>Este servidor todavia no tiene instalado lo que permite activarlo desde aca (lo instalan el instalador y la actualizacion automatica). Instalalo una vez en el servidor y vuelve a esta pagina:</p>
+      ${cmd(`${dir}\nsudo bash scripts/panel_requests.sh --install`)}`;
+  }
+  return `${head}${err}<h3>Activar HTTPS</h3>
+    <p>Con un clic, el servidor crea un certificado propio de esta instalacion y el panel se reinicia con <code>https://</code> en el mismo puerto. No hay que tocar nada en el servidor.</p>
+    <ul class="settings-steps">
+      <li>El navegador va a avisar que no conoce el certificado, porque lo firma la CA de tu instalacion y no una publica. Es lo esperado: continua, y despues importa la CA desde esta misma seccion para que no vuelva a avisar.</li>
+      <li>Los agentes siguen reportando por <code>http://</code> y se pasan solos a <code>https://</code> con su actualizacion automatica, en menos de una hora. El de este servidor, en el momento.</li>
+      ${viaProxy ? '<li>Cloudflare Tunnel sigue funcionando sin cambios.</li>' : ''}
+    </ul>
+    <div class="settings-actions"><button class="primary sm" type="button" id="tls-enable-btn">Activar HTTPS</button></div>`;
+}
+
+function askEnableTls(btn) {
+  confirmInline(btn.closest('.settings-actions'), {
+    message: 'El panel se reinicia (unos segundos) y pasa a https://. Los agentes siguen funcionando.',
+    action: 'Activar HTTPS',
+    onConfirm: async (code) => {
+      const res = await fetch('/api/v1/config/tls/enable', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mfa_code: code }),
+      }).catch(() => null);
+      if (!res) return 'No se pudo conectar con el servidor.';
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return typeof data.detail === 'string' ? data.detail : `Error ${res.status}`;
+      tlsState.request = { ...(tlsState.request || {}), pending: true, status: null };
+      renderTls();
+      renderStatus();
+      startTlsPoll();
+      return null;
+    },
+  });
+}
+
+let tlsPoll = null;
+let tlsDownSince = 0;
+
+function startTlsPoll() {
+  if (tlsPoll) return;
+  tlsDownSince = 0;
+  tlsPoll = setInterval(pollTls, 2500);
+}
+
+function stopTlsPoll() { clearInterval(tlsPoll); tlsPoll = null; }
+
+async function pollTls() {
+  const res = await fetch('/api/v1/config/tls', { cache: 'no-store' }).catch(() => null);
+  if (res && res.ok) {
+    tlsDownSince = 0;
+    tlsState = await res.json();
+    renderTls();
+    renderStatus();
+    if (!tlsBusy()) {
+      stopTlsPoll();
+      if (tlsState.enabled) toast('HTTPS activo.', 'success');
+    }
+    return;
+  }
+  // Sin respuesta: el panel se esta reiniciando o ya atiende con HTTPS (por
+  // HTTP redirige a https:// y el navegador todavia no confia en el
+  // certificado, asi que fetch falla). Pasados unos segundos, se va a https://.
+  if (location.protocol !== 'http:') return;
+  if (!tlsDownSince) tlsDownSince = Date.now();
+  const target = `https://${location.host}${location.pathname}${location.hash}`;
+  const progress = document.getElementById('tls-progress');
+  if (progress) progress.innerHTML = `<strong>Activando HTTPS:</strong> el panel se esta reiniciando. Si no se abre solo, entra a <a href="${esc(target)}">${esc(target)}</a>.`;
+  if (Date.now() - tlsDownSince > 8000) {
+    stopTlsPoll();
+    location.href = target;
+  }
 }
 
 // --- extras por seccion

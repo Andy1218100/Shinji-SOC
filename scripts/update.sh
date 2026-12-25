@@ -95,6 +95,21 @@ if [ "$CHECK_ONLY" -eq 0 ] && [ "$(id -u)" -eq 0 ]; then
   fi
 fi
 
+# Pedidos del panel al servidor (boton "Activar HTTPS"): la unidad .path
+# los atiende en segundos. Las instalaciones anteriores no la tienen: se
+# instala aca (y se rehace si el panel cambio de carpeta). Si quedo un
+# pedido sin atender, se atiende ahora.
+if [ "$CHECK_ONLY" -eq 0 ] && [ -f scripts/panel_requests.sh ] && command -v systemctl >/dev/null 2>&1; then
+  if ! grep -qF "$REPO/scripts/panel_requests.sh" /etc/systemd/system/shinji-soc-requests.service 2>/dev/null; then
+    bash scripts/panel_requests.sh --install >/dev/null 2>&1 \
+      && log "Instalada la unidad que atiende los pedidos del panel (activar HTTPS)." \
+      || log "Aviso: no se pudo instalar la unidad de pedidos del panel (scripts/panel_requests.sh --install)."
+  fi
+  if [ -e server/data/requests/https.request ]; then
+    bash scripts/panel_requests.sh || true
+  fi
+fi
+
 branch=$(g rev-parse --abbrev-ref HEAD) || fail "no se pudo leer la rama actual"
 [ "$branch" != "HEAD" ] || fail "el repositorio no esta en una rama (HEAD suelto)"
 g fetch --quiet origin "$branch" || fail "no se pudo consultar GitHub (git fetch)"

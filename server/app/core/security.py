@@ -8,6 +8,12 @@
   solo lo hacia SameSite=Lax. Los agentes y los scripts no mandan Origin y
   no se ven afectados.
 - HSTS solo cuando la conexion llega por HTTPS.
+- Con SERVER_TLS=true, el puerto 8000 tambien atiende HTTP (app/serve.py)
+  para los agentes que todavia apuntan a http://: por HTTP solo pasa lo
+  que trae la API key de un agente o el token del servidor MCP, y la CA
+  (/ca.crt, que se comprueba por su huella). A un navegador se lo manda a
+  https://, salvo que ya venga por HTTPS a traves de un proxy (Cloudflare
+  Tunnel, por ejemplo), para no hacer un bucle de redirecciones.
 """
 
 import json
@@ -15,6 +21,8 @@ import secrets
 from urllib.parse import urlsplit
 
 from starlette.datastructures import MutableHeaders
+
+from app.core.config import settings
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS", "TRACE"}
 
@@ -76,6 +84,40 @@ def same_origin(scope) -> bool:
     return bool(host) and urlsplit(source).netloc.lower() == host
 
 
+def behind_https_proxy(scope) -> bool:
+    """La conexion llega por HTTP, pero el navegador entro por HTTPS a un
+    proxy (Cloudflare Tunnel o uno propio) que la reenvia sin cifrar."""
+    proto = _header(scope, b"x-forwarded-proto").split(",")[0].strip().lower()
+    visitor = _header(scope, b"cf-visitor").replace(" ", "").lower()
+    return proto == "https" or '"scheme":"https"' in visitor
+
+
+def needs_https_redirect(scope) -> bool:
+    if not settings.server_tls or scope.get("scheme") != "http":
+        return False
+    if _header(scope, b"x-api-key") or _header(scope, b"x-audit-token"):
+        return False  # agente o servidor MCP con http:// (ver docstring)
+    if scope.get("path") == "/ca.crt" or behind_https_proxy(scope):
+        return False
+    return True
+
+
+async def _redirect_to_https(scope, send) -> None:
+    host = _header(scope, b"host").strip()
+    if not host:
+        await send({"type": "http.response.start", "status": 400, "headers": [(b"content-length", b"0")]})
+        await send({"type": "http.response.body", "body": b""})
+        return
+    target = "https://" + host + (scope.get("raw_path") or scope.get("path", "/").encode()).decode("latin-1")
+    if scope.get("query_string"):
+        target += "?" + scope["query_string"].decode("latin-1")
+    # 308: el navegador repite la misma peticion (metodo y cuerpo) por HTTPS.
+    await send({"type": "http.response.start", "status": 308, "headers": [
+        (b"location", target.encode("latin-1")), (b"content-length", b"0"), (b"cache-control", b"no-store"),
+    ]})
+    await send({"type": "http.response.body", "body": b""})
+
+
 class SecurityMiddleware:
     """Middleware ASGI puro (no BaseHTTPMiddleware): no interfiere con el
     stream de eventos en vivo (SSE) de Seguridad."""
@@ -86,6 +128,10 @@ class SecurityMiddleware:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             await self.app(scope, receive, send)
+            return
+
+        if needs_https_redirect(scope):
+            await _redirect_to_https(scope, send)
             return
 
         if scope["method"] not in SAFE_METHODS and not same_origin(scope):
